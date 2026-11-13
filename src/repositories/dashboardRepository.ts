@@ -9,11 +9,11 @@ export type UpcomingMatch = Match & {
 };
 
 const matchFields =
-  'id, tournament_id, round_number, home_team_id, away_team_id, home_score, away_score, status, starts_at';
+  'id, tournament_id, round_number, group_name, bracket_position, home_team_id, away_team_id, home_score, away_score, home_penalty_score, away_penalty_score, status, starts_at';
 const teamFields =
   'id, tournament_id, club_id, club_name_snapshot, crest_path_snapshot, group_name';
 
-export async function listUpcomingMatches(
+export async function listTodayMatches(
   tournaments: readonly Tournament[]
 ): Promise<UpcomingMatch[]> {
   const activeTournaments = tournaments.filter(
@@ -23,31 +23,30 @@ export async function listUpcomingMatches(
     return [];
   }
 
-  const scheduledByTournament = await Promise.all(
-    activeTournaments.map(async (tournament) => {
-      const { data, error } = await getSupabaseClient()
-        .from('matches')
-        .select(matchFields)
-        .eq('tournament_id', tournament.id)
-        .eq('status', 'scheduled')
-        .order('round_number', { ascending: true })
-        .order('starts_at', { ascending: true, nullsFirst: false })
-        .limit(3);
-
-      if (error) {
-        throw error;
-      }
-
-      return {
-        tournament,
-        matches: data as Match[],
-      };
-    })
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  const tournamentById = new Map(
+    activeTournaments.map((tournament) => [tournament.id, tournament])
   );
+  const { data: matchData, error: matchError } = await getSupabaseClient()
+    .from('matches')
+    .select(matchFields)
+    .in('tournament_id', [...tournamentById.keys()])
+    .gte('starts_at', dayStart.toISOString())
+    .lt('starts_at', dayEnd.toISOString())
+    .in('status', ['scheduled', 'live', 'finished'])
+    .order('starts_at', { ascending: true });
 
-  const candidates = scheduledByTournament.flatMap(({ tournament, matches }) =>
-    matches.map((match) => ({ tournament, match }))
-  );
+  if (matchError) {
+    throw matchError;
+  }
+
+  const candidates = (matchData as Match[]).flatMap((match) => {
+    const tournament = tournamentById.get(match.tournament_id);
+    return tournament ? [{ tournament, match }] : [];
+  });
   const teamIds = [...new Set(
     candidates.flatMap(({ match }) => [match.home_team_id, match.away_team_id])
   )];
@@ -55,17 +54,17 @@ export async function listUpcomingMatches(
     return [];
   }
 
-  const { data, error } = await getSupabaseClient()
+  const { data: teamData, error: teamError } = await getSupabaseClient()
     .from('tournament_clubs')
     .select(teamFields)
     .in('id', teamIds);
 
-  if (error) {
-    throw error;
+  if (teamError) {
+    throw teamError;
   }
 
   const teams = new Map(
-    (data as TournamentClub[]).map((team) => [team.id, team])
+    (teamData as TournamentClub[]).map((team) => [team.id, team])
   );
 
   return candidates.map(({ tournament, match }) => {

@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 
 import { ProtectedAdminRoute } from '@src/components/auth/ProtectedAdminRoute';
-import { formStyles, SectionCard, StatusMessage } from '@src/components/layout/AdminPage';
+import { SectionCard, StatusMessage, useFormStyles } from '@src/components/layout/AdminPage';
 import { useClubs } from '@src/hooks/useClubs';
 import { usePlayers } from '@src/hooks/usePlayers';
 import {
@@ -32,6 +32,7 @@ export default function PlayersScreen() {
 }
 
 function PlayerManager({ ownerId }: { ownerId: string }) {
+  const formStyles = useFormStyles();
   const { clubs } = useClubs(ownerId);
   const { players, loading, error, addPlayer, editPlayer, removePlayer } =
     usePlayers(ownerId);
@@ -404,6 +405,9 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
                         <Text style={styles.historyDetails}>
                           {entry.club_name}
                           {entry.position ? ` · ${entry.position}` : ''}
+                          {' · '}
+                          {entry.goals} gols · {entry.yellow_cards} amarelos ·{' '}
+                          {entry.red_cards} vermelhos
                           {' · '}
                           {entry.tournament_status === 'completed'
                             ? 'Finalizado'

@@ -1,15 +1,19 @@
 import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router';
 
+import { useAppTheme } from '@src/contexts/ThemeContext';
+
 export default function TabLayout() {
+  const { theme } = useAppTheme();
+
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: '#A8D96C',
+        tabBarActiveTintColor: theme.accent,
         tabBarInactiveTintColor: '#8293A0',
         tabBarStyle: {
-          backgroundColor: '#071A2B',
-          borderTopColor: '#1C3A4E',
+          backgroundColor: theme.surface,
+          borderTopColor: theme.border,
         },
         tabBarLabelStyle: {
           fontSize: 11,
@@ -77,6 +81,7 @@ export default function TabLayout() {
           ),
         }}
       />
+      <Tabs.Screen name="sponsors" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 
+import { useAppTheme } from '@src/contexts/ThemeContext';
 import { getSupabaseClient } from '@src/services/supabase/client';
 
 export function ClubCrest({
@@ -12,6 +13,7 @@ export function ClubCrest({
   path: string | null;
   size?: number;
 }) {
+  const { theme } = useAppTheme();
   const [failedPath, setFailedPath] = useState<string | null>(null);
   const publicUrl = path
     ? getSupabaseClient().storage.from('club-crests').getPublicUrl(path).data.publicUrl
@@ -29,7 +31,13 @@ export function ClubCrest({
       accessibilityLabel={`Escudo do ${name}`}
       style={[
         styles.frame,
-        { height: size, width: size, borderRadius: size / 2 },
+        {
+          height: size,
+          width: size,
+          borderRadius: size / 2,
+          backgroundColor: theme.accentSoft,
+          borderColor: theme.border,
+        },
       ]}>
       {showImage ? (
         <Image
@@ -40,7 +48,11 @@ export function ClubCrest({
           style={{ height: size - 8, width: size - 8 }}
         />
       ) : (
-        <Text style={[styles.initials, { fontSize: Math.max(12, size * 0.28) }]}>
+        <Text
+          style={[
+            styles.initials,
+            { color: theme.accent, fontSize: Math.max(12, size * 0.28) },
+          ]}>
           {initials}
         </Text>
       )}

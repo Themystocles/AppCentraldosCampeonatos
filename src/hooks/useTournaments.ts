@@ -5,8 +5,9 @@ import {
   completeTournament,
   createTournament,
   listTournaments,
+  updateTournament as updateTournamentRecord,
 } from '@src/repositories/tournamentRepository';
-import { Tournament, TournamentFormat } from '@src/types/tournament';
+import { Tournament, TournamentFormat, TournamentSettings } from '@src/types/tournament';
 
 export function useTournaments(ownerId: string) {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
@@ -61,7 +62,7 @@ export function useTournaments(ownerId: string) {
 
   const addTournament = useCallback(
     async (name: string, format: TournamentFormat) => {
-      const tournament = await createTournament(ownerId, name, format);
+      const tournament = await createTournament(name, format);
       setTournaments((current) => [tournament, ...current]);
     },
     [ownerId]
@@ -91,5 +92,24 @@ export function useTournaments(ownerId: string) {
     []
   );
 
-  return { tournaments, loading, error, refresh, addTournament, archive, complete };
+  const update = useCallback(
+    async (
+      tournamentId: string,
+      input: {
+        name: string;
+        points_win: number;
+        points_draw: number;
+        points_loss: number;
+        settings: TournamentSettings;
+      }
+    ) => {
+      const tournament = await updateTournamentRecord(ownerId, tournamentId, input);
+      setTournaments((current) =>
+        current.map((item) => (item.id === tournament.id ? tournament : item))
+      );
+    },
+    [ownerId]
+  );
+
+  return { tournaments, loading, error, refresh, addTournament, archive, complete, update };
 }

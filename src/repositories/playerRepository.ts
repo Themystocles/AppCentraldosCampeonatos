@@ -8,6 +8,9 @@ export type PlayerTournamentHistory = {
   tournament_status: TournamentStatus;
   club_name: string;
   position: string | null;
+  goals: number;
+  yellow_cards: number;
+  red_cards: number;
 };
 
 export type PlayerTransferHistory = {
@@ -89,7 +92,7 @@ export async function listPlayerTournamentHistory(
   const supabase = getSupabaseClient();
   const { data: snapshots, error: snapshotError } = await supabase
     .from('tournament_players')
-    .select('tournament_id, team_id, position_snapshot')
+    .select('id, tournament_id, team_id, position_snapshot')
     .eq('owner_id', ownerId)
     .eq('player_id', playerId);
 
@@ -102,7 +105,12 @@ export async function listPlayerTournamentHistory(
 
   const tournamentIds = [...new Set(snapshots.map((snapshot) => snapshot.tournament_id))];
   const teamIds = [...new Set(snapshots.map((snapshot) => snapshot.team_id))];
-  const [{ data: tournaments, error: tournamentsError }, { data: teams, error: teamsError }] =
+  const snapshotIds = snapshots.map((snapshot) => snapshot.id);
+  const [
+    { data: tournaments, error: tournamentsError },
+    { data: teams, error: teamsError },
+    { data: events, error: eventsError },
+  ] =
     await Promise.all([
       supabase
         .from('tournaments')
@@ -112,6 +120,10 @@ export async function listPlayerTournamentHistory(
         .from('tournament_clubs')
         .select('id, club_name_snapshot')
         .in('id', teamIds),
+      supabase
+        .from('match_events')
+        .select('tournament_player_id, event_type')
+        .in('tournament_player_id', snapshotIds),
     ]);
 
   if (tournamentsError) {
@@ -120,9 +132,31 @@ export async function listPlayerTournamentHistory(
   if (teamsError) {
     throw teamsError;
   }
+  if (eventsError) {
+    throw eventsError;
+  }
 
   const tournamentById = new Map(tournaments.map((tournament) => [tournament.id, tournament]));
   const teamById = new Map(teams.map((team) => [team.id, team]));
+  const statsBySnapshotId = new Map<string, { goals: number; yellow_cards: number; red_cards: number }>();
+  for (const event of events) {
+    if (!event.tournament_player_id) {
+      continue;
+    }
+    const stats = statsBySnapshotId.get(event.tournament_player_id) ?? {
+      goals: 0,
+      yellow_cards: 0,
+      red_cards: 0,
+    };
+    if (event.event_type === 'goal' || event.event_type === 'penalty_scored') {
+      stats.goals += 1;
+    } else if (event.event_type === 'yellow_card') {
+      stats.yellow_cards += 1;
+    } else if (event.event_type === 'red_card') {
+      stats.red_cards += 1;
+    }
+    statsBySnapshotId.set(event.tournament_player_id, stats);
+  }
 
   return snapshots.map((snapshot) => {
     const tournament = tournamentById.get(snapshot.tournament_id);
@@ -136,6 +170,9 @@ export async function listPlayerTournamentHistory(
       tournament_status: tournament.status as TournamentStatus,
       club_name: team.club_name_snapshot,
       position: snapshot.position_snapshot,
+      goals: statsBySnapshotId.get(snapshot.id)?.goals ?? 0,
+      yellow_cards: statsBySnapshotId.get(snapshot.id)?.yellow_cards ?? 0,
+      red_cards: statsBySnapshotId.get(snapshot.id)?.red_cards ?? 0,
     };
   });
 }

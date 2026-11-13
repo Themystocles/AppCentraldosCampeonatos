@@ -15,8 +15,12 @@ export type Match = {
   round_number: number;
   home_team_id: string;
   away_team_id: string;
+  group_name: string | null;
+  bracket_position: number | null;
   home_score: number | null;
   away_score: number | null;
+  home_penalty_score: number | null;
+  away_penalty_score: number | null;
   status: MatchStatus;
   starts_at: string | null;
 };

@@ -6,6 +6,15 @@ export type Fixture = {
   away_team_id: string;
 };
 
+export type GroupFixture = Fixture & {
+  group_name: string;
+};
+
+export type CompetitionGroup = {
+  name: string;
+  teamIds: readonly string[];
+};
+
 export type ScoringRules = {
   points_win: number;
   points_draw: number;
@@ -70,6 +79,53 @@ export function generateRoundRobinFixtures(
       away_team_id: fixture.home_team_id,
     })),
   ];
+}
+
+export function generateGroupFixtures(
+  groups: readonly CompetitionGroup[],
+  returnLeg = false
+): GroupFixture[] {
+  if (groups.length < 2) {
+    throw new Error('A fase de grupos precisa de pelo menos dois grupos.');
+  }
+
+  const normalizedNames = groups.map((group) => group.name.trim());
+  if (
+    normalizedNames.some((name) => !name || name.length > 40) ||
+    new Set(normalizedNames.map((name) => name.toLocaleLowerCase())).size !==
+      normalizedNames.length
+  ) {
+    throw new Error('Os nomes dos grupos devem ser únicos e ter até 40 caracteres.');
+  }
+
+  const allTeamIds = groups.flatMap((group) => group.teamIds);
+  if (new Set(allTeamIds).size !== allTeamIds.length) {
+    throw new Error('Cada clube deve pertencer a apenas um grupo.');
+  }
+
+  return groups.flatMap((group, index) =>
+    generateRoundRobinFixtures(group.teamIds, returnLeg).map((fixture) => ({
+      ...fixture,
+      group_name: normalizedNames[index],
+    }))
+  );
+}
+
+export function generateKnockoutFixtures(teamIds: readonly string[]): Fixture[] {
+  if (
+    teamIds.length < 2 ||
+    (teamIds.length & (teamIds.length - 1)) !== 0 ||
+    new Set(teamIds).size !== teamIds.length ||
+    teamIds.some((id) => !id.trim())
+  ) {
+    throw new Error('O mata-mata precisa de 2 ou mais clubes em quantidade de potência de 2.');
+  }
+
+  return Array.from({ length: teamIds.length / 2 }, (_, index) => ({
+    round_number: 1,
+    home_team_id: teamIds[index],
+    away_team_id: teamIds[teamIds.length - 1 - index],
+  }));
 }
 
 export function calculateStandings(

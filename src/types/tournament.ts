@@ -2,6 +2,14 @@ export type TournamentFormat = 'round_robin' | 'knockout' | 'groups_knockout';
 
 export type TournamentStatus = 'draft' | 'active' | 'completed' | 'archived';
 
+export type TournamentSettings = {
+  custom_format_name?: string;
+  rules?: string;
+  group_count?: number;
+  qualifiers_per_group?: number;
+  return_leg?: boolean;
+};
+
 export type Tournament = {
   id: string;
   name: string;
@@ -12,6 +20,7 @@ export type Tournament = {
   points_win: number;
   points_draw: number;
   points_loss: number;
+  settings?: TournamentSettings;
 };
 
 export const tournamentFormats: readonly {

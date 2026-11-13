@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 
 import { ProtectedAdminRoute } from '@src/components/auth/ProtectedAdminRoute';
-import { formStyles, SectionCard, StatusMessage } from '@src/components/layout/AdminPage';
+import { SectionCard, StatusMessage, useFormStyles } from '@src/components/layout/AdminPage';
 import { useClubs } from '@src/hooks/useClubs';
 import { usePlayers } from '@src/hooks/usePlayers';
 import { Club } from '@src/types/club';
@@ -25,6 +25,7 @@ export default function ClubsScreen() {
 }
 
 function ClubManager({ ownerId }: { ownerId: string }) {
+  const formStyles = useFormStyles();
   const { clubs, loading, error, addClub, editClub, removeClub } = useClubs(ownerId);
   const { players } = usePlayers(ownerId);
   const [name, setName] = useState('');

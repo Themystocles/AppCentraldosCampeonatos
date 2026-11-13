@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { calculateStandings, generateRoundRobinFixtures } from './competition.ts';
+import {
+  calculateStandings,
+  generateGroupFixtures,
+  generateKnockoutFixtures,
+  generateRoundRobinFixtures,
+} from './competition.ts';
 
 const teams = [
   { id: 'a', tournament_id: 't', club_id: 'ca', club_name_snapshot: 'Alfa', crest_path_snapshot: null, group_name: null },
@@ -38,6 +43,59 @@ test('returno duplica os confrontos invertendo mando e rodada', () => {
 test('rejeita participantes inválidos', () => {
   assert.throws(() => generateRoundRobinFixtures(['a']), /pelo menos dois/);
   assert.throws(() => generateRoundRobinFixtures(['a', 'a']), /únicos e válidos/);
+});
+
+test('gera confrontos independentes por grupo e ida e volta opcional', () => {
+  const fixtures = generateGroupFixtures(
+    [
+      { name: 'Chave A', teamIds: ['a', 'b', 'c'] },
+      { name: 'Chave B', teamIds: ['d', 'e'] },
+    ],
+    true
+  );
+
+  assert.equal(fixtures.length, 8);
+  assert.equal(fixtures.filter((fixture) => fixture.group_name === 'Chave A').length, 6);
+  assert.equal(fixtures.filter((fixture) => fixture.group_name === 'Chave B').length, 2);
+});
+
+test('rejeita grupos duplicados, repetição de clubes e grupos com um time', () => {
+  assert.throws(
+    () => generateGroupFixtures([{ name: 'A', teamIds: ['a', 'b'] }]),
+    /pelo menos dois grupos/
+  );
+  assert.throws(
+    () =>
+      generateGroupFixtures([
+        { name: 'A', teamIds: ['a', 'b'] },
+        { name: 'a', teamIds: ['c', 'd'] },
+      ]),
+    /nomes dos grupos/
+  );
+  assert.throws(
+    () =>
+      generateGroupFixtures([
+        { name: 'A', teamIds: ['a', 'b'] },
+        { name: 'B', teamIds: ['a', 'c'] },
+      ]),
+    /apenas um grupo/
+  );
+  assert.throws(
+    () =>
+      generateGroupFixtures([
+        { name: 'A', teamIds: ['a'] },
+        { name: 'B', teamIds: ['b', 'c'] },
+      ]),
+    /pelo menos dois clubes/
+  );
+});
+
+test('gera mata-mata com cruzamento de cabeças de chave e rejeita tamanhos inválidos', () => {
+  assert.deepEqual(generateKnockoutFixtures(['1', '2', '3', '4']), [
+    { round_number: 1, home_team_id: '1', away_team_id: '4' },
+    { round_number: 1, home_team_id: '2', away_team_id: '3' },
+  ]);
+  assert.throws(() => generateKnockoutFixtures(['a', 'b', 'c']), /potência de 2/);
 });
 
 test('calcula classificação apenas com partidas finalizadas e aplica desempates', () => {
