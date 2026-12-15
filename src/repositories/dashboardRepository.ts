@@ -82,3 +82,69 @@ export async function listTodayMatches(
     };
   });
 }
+
+export async function listRecentMatches(
+  tournaments: readonly Tournament[],
+  limit = 3
+): Promise<UpcomingMatch[]> {
+  const eligibleTournaments = tournaments.filter(
+    (tournament) => tournament.status === 'active' || tournament.status === 'completed'
+  );
+  if (eligibleTournaments.length === 0) {
+    return [];
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new Error('A quantidade de partidas recentes solicitada é inválida.');
+  }
+
+  const tournamentById = new Map(
+    eligibleTournaments.map((tournament) => [tournament.id, tournament])
+  );
+  const { data: matchData, error: matchError } = await getSupabaseClient()
+    .from('matches')
+    .select(matchFields)
+    .in('tournament_id', [...tournamentById.keys()])
+    .in('status', ['live', 'finished'])
+    .order('starts_at', { ascending: false, nullsFirst: false })
+    .limit(limit);
+
+  if (matchError) {
+    throw matchError;
+  }
+
+  const candidates = (matchData as Match[]).flatMap((match) => {
+    const tournament = tournamentById.get(match.tournament_id);
+    return tournament ? [{ tournament, match }] : [];
+  });
+  const teamIds = [...new Set(
+    candidates.flatMap(({ match }) => [match.home_team_id, match.away_team_id])
+  )];
+  if (teamIds.length === 0) {
+    return [];
+  }
+
+  const { data: teamData, error: teamError } = await getSupabaseClient()
+    .from('tournament_clubs')
+    .select(teamFields)
+    .in('id', teamIds);
+
+  if (teamError) {
+    throw teamError;
+  }
+
+  const teams = new Map((teamData as TournamentClub[]).map((team) => [team.id, team]));
+  return candidates.map(({ tournament, match }) => {
+    const homeTeam = teams.get(match.home_team_id);
+    const awayTeam = teams.get(match.away_team_id);
+    if (!homeTeam || !awayTeam) {
+      throw new Error('Uma partida recente não possui os retratos históricos dos clubes.');
+    }
+
+    return {
+      ...match,
+      tournament_name: tournament.name,
+      home_team: homeTeam,
+      away_team: awayTeam,
+    };
+  });
+}

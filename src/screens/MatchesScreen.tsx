@@ -2,27 +2,38 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 
 import { ProtectedAdminRoute } from '@src/components/auth/ProtectedAdminRoute';
+import { ClubCrest } from '@src/components/clubs/ClubCrest';
+import { DateTimeField } from '@src/components/inputs/DateTimeField';
 import { SectionCard, StatusMessage, useFormStyles } from '@src/components/layout/AdminPage';
+import { ManualMatchForm, type ManualMatchInput } from '@src/components/matches/ManualMatchForm';
+import { useAppTheme } from '@src/contexts/ThemeContext';
 import { useClubs } from '@src/hooks/useClubs';
 import { useTournaments } from '@src/hooks/useTournaments';
+import { usePlayers } from '@src/hooks/usePlayers';
+import { formatDateFieldValue } from '@src/utils/dateTime';
 import {
   createClientEventId,
   listTournamentMatchEvents,
   listTournamentPlayers,
   recordMatchEvent,
+  removeMatchEvent,
+  syncActiveTournamentPlayers,
 } from '@src/repositories/matchEventRepository';
 import {
   addTournamentClub,
   advanceKnockoutRound,
   assignTournamentGroup,
   assignTournamentGroups,
+  createManualMatch,
   createGroupKnockoutMatches,
   createGroupStageMatches,
   createKnockoutMatches,
@@ -33,6 +44,7 @@ import {
   removeTournamentClub,
   updateMatchSchedule,
   updateMatchScore,
+  updateLiveMatchScore,
 } from '@src/repositories/matchRepository';
 import {
   calculateStandings,
@@ -65,10 +77,17 @@ export default function MatchesScreen() {
 }
 
 function MatchManager({ ownerId }: { ownerId: string }) {
+  const router = useRouter();
   const formStyles = useFormStyles();
+  const { theme } = useAppTheme();
   const { tournaments, loading: tournamentsLoading, error: tournamentsError } =
     useTournaments(ownerId);
   const { clubs, loading: clubsLoading, error: clubsError } = useClubs(ownerId);
+  const {
+    players: registeredPlayers,
+    loading: registeredPlayersLoading,
+    error: registeredPlayersError,
+  } = usePlayers(ownerId);
   const [requestedTournamentId, setRequestedTournamentId] = useState('');
   const [competitionData, setCompetitionData] = useState<{
     tournamentId: string;
@@ -458,6 +477,45 @@ function MatchManager({ ownerId }: { ownerId: string }) {
     }
   }
 
+  async function saveLiveScore(
+    matchId: string,
+    homeScore: number,
+    awayScore: number,
+    homePenaltyScore: number | null,
+    awayPenaltyScore: number | null,
+    currentStatus: Match['status']
+  ): Promise<boolean> {
+    setBusy(true);
+    setError(null);
+    try {
+      const updatedMatch = await updateLiveMatchScore(
+        selectedTournamentId,
+        matchId,
+        homeScore,
+        awayScore,
+        currentStatus,
+        homePenaltyScore,
+        awayPenaltyScore
+      );
+      setCompetitionData((current) =>
+        current?.tournamentId === selectedTournamentId
+          ? {
+              ...current,
+              matches: current.matches.map((match) =>
+                match.id === updatedMatch.id ? updatedMatch : match
+              ),
+            }
+          : current
+      );
+      return true;
+    } catch (saveError) {
+      setError(getErrorMessage(saveError, 'Não foi possível salvar o placar em tempo real.'));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveSchedule(matchId: string, startsAt: string | null) {
     setBusy(true);
     setError(null);
@@ -479,6 +537,34 @@ function MatchManager({ ownerId }: { ownerId: string }) {
       );
     } catch (scheduleError) {
       setError(getErrorMessage(scheduleError, 'Não foi possível agendar a partida.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addManualMatch(input: ManualMatchInput): Promise<boolean> {
+    setBusy(true);
+    setError(null);
+    try {
+      await createManualMatch({
+        ownerId,
+        tournamentId: selectedTournamentId,
+        roundNumber: input.roundNumber,
+        groupName: input.groupName,
+        homeTeamId: input.homeTeamId,
+        awayTeamId: input.awayTeamId,
+        startsAt: input.startsAt,
+      });
+      const nextMatches = await listTournamentMatches(selectedTournamentId);
+      setCompetitionData((current) =>
+        current?.tournamentId === selectedTournamentId
+          ? { ...current, matches: nextMatches }
+          : current
+      );
+      return true;
+    } catch (createError) {
+      setError(getErrorMessage(createError, 'Não foi possível criar a partida.'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -518,20 +604,92 @@ function MatchManager({ ownerId }: { ownerId: string }) {
     }
   }
 
+  async function deleteMatchEvent(matchId: string, eventId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await removeMatchEvent(matchId, eventId);
+      const [nextMatches, nextEvents] = await Promise.all([
+        listTournamentMatches(selectedTournamentId),
+        listTournamentMatchEvents(selectedTournamentId),
+      ]);
+      setCompetitionData((current) =>
+        current?.tournamentId === selectedTournamentId
+          ? { ...current, matches: nextMatches, events: nextEvents }
+          : current
+      );
+    } catch (eventError) {
+      setError(getErrorMessage(eventError, 'Não foi possível corrigir o evento.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function syncTournamentRoster() {
+    setBusy(true);
+    setError(null);
+    try {
+      const insertedCount = await syncActiveTournamentPlayers(selectedTournamentId);
+      const nextPlayers = await listTournamentPlayers(selectedTournamentId);
+      setCompetitionData((current) =>
+        current?.tournamentId === selectedTournamentId
+          ? { ...current, players: nextPlayers }
+          : current
+      );
+      setError(
+        insertedCount > 0
+          ? null
+          : 'Elenco atualizado: os jogadores já estavam vinculados a este campeonato.'
+      );
+    } catch (syncError) {
+      setError(
+        getErrorMessage(
+          syncError,
+          'Não foi possível sincronizar o elenco. O banco pode precisar do SQL de atualização manual.'
+        )
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const loading =
     tournamentsLoading ||
     clubsLoading ||
+    registeredPlayersLoading ||
     Boolean(selectedTournamentId && !currentCompetition);
-  const pageError = tournamentsError ?? clubsError ?? error;
+  const pageError = tournamentsError ?? clubsError ?? registeredPlayersError ?? error;
 
   return (
     <>
+      <View style={styles.libraryLinks}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push('/clubs')}
+          style={[
+            styles.libraryLink,
+            { backgroundColor: theme.accentSoft, borderColor: theme.border },
+          ]}>
+          <Text style={[styles.libraryLinkText, { color: theme.accent }]}>
+            Gerenciar cadastros
+          </Text>
+        </Pressable>
+      </View>
       {pageError && <StatusMessage error>{pageError}</StatusMessage>}
       {loading ? (
-        <ActivityIndicator color="#A8D96C" style={styles.loader} />
+        <ActivityIndicator color={theme.accent} style={styles.loader} />
       ) : tournaments.length === 0 ? (
-        <SectionCard title="Crie seu primeiro torneio">
-          <StatusMessage>As partidas e a classificação aparecerão aqui após criar um torneio.</StatusMessage>
+        <SectionCard title="Comece criando um campeonato">
+          <StatusMessage>Depois, você volta aqui para incluir os clubes e montar os jogos.</StatusMessage>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/')}
+            style={[
+              styles.libraryLink,
+              { backgroundColor: theme.accentSoft, borderColor: theme.border },
+            ]}>
+            <Text style={[styles.libraryLinkText, { color: theme.accent }]}>Ir para início</Text>
+          </Pressable>
         </SectionCard>
       ) : (
         <>
@@ -585,15 +743,30 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                 </View>
               )}
               {participants.length === 0 ? (
-                <StatusMessage>Nenhum clube adicionado ao torneio.</StatusMessage>
+                <View>
+                  <StatusMessage>Adicione clubes para montar as partidas deste campeonato.</StatusMessage>
+                  {clubs.length === 0 && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.push('/clubs')}
+                      style={[
+                        styles.libraryLink,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.border },
+                      ]}>
+                      <Text style={[styles.libraryLinkText, { color: theme.accent }]}>
+                        Abrir cadastros
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
               ) : (
                 participants.map((team) => (
                   <View key={team.id} style={formStyles.row}>
-                    <View style={formStyles.avatar}>
-                      <Text style={formStyles.avatarText}>
-                        {team.club_name_snapshot.slice(0, 2).toUpperCase()}
-                      </Text>
-                    </View>
+                    <ClubCrest
+                      name={team.club_name_snapshot}
+                      path={team.crest_path_snapshot}
+                      size={44}
+                    />
                     <View style={formStyles.rowInfo}>
                       <Text style={formStyles.rowTitle}>{team.club_name_snapshot}</Text>
                       {selectedTournament.format === 'groups_knockout' && (
@@ -635,6 +808,7 @@ function MatchManager({ ownerId }: { ownerId: string }) {
               {matches.length === 0 &&
                 availableClubs.map((club) => (
                   <View key={club.id} style={formStyles.row}>
+                    <ClubCrest name={club.name} path={club.crest_path} size={44} />
                     <View style={formStyles.rowInfo}>
                       <Text style={formStyles.rowTitle}>{club.name}</Text>
                     </View>
@@ -698,7 +872,7 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                         formStyles.disabled,
                     ]}>
                     {busy ? (
-                      <ActivityIndicator color="#071A2B" />
+                      <ActivityIndicator color="#FFFFFF" />
                     ) : (
                       <Text style={formStyles.primaryButtonText}>
                         {selectedTournament.format === 'knockout'
@@ -727,6 +901,17 @@ function MatchManager({ ownerId }: { ownerId: string }) {
             </SectionCard>
           )}
 
+          {selectedTournament && participants.length >= 2 && (
+            <ManualMatchForm
+              participants={participants}
+              matches={matches}
+              groupNames={groupNames}
+              grouped={selectedTournament.format === 'groups_knockout'}
+              disabled={busy || selectedTournament.status === 'completed'}
+              onCreate={addManualMatch}
+            />
+          )}
+
           {matches.length > 0 && selectedTournament?.format === 'round_robin' && (
             <SectionCard title="Classificação">
               <View style={styles.tableHeader}>
@@ -740,10 +925,19 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                 <View key={row.team_id} style={styles.tableRow}>
                   <Text style={[styles.tableCell, styles.positionCell]}>{index + 1}</Text>
                   <View style={styles.teamCell}>
-                    <Text numberOfLines={1} style={styles.teamName}>{row.team_name}</Text>
-                    <Text style={styles.teamRecord}>
-                      {row.wins}V · {row.draws}E · {row.losses}D
-                    </Text>
+                    <View style={styles.standingIdentity}>
+                      <ClubCrest
+                        name={row.team_name}
+                        path={participants.find((team) => team.id === row.team_id)?.crest_path_snapshot ?? null}
+                        size={28}
+                      />
+                      <View style={styles.teamDetails}>
+                        <Text numberOfLines={1} style={styles.teamName}>{row.team_name}</Text>
+                        <Text style={styles.teamRecord}>
+                          {row.wins}V · {row.draws}E · {row.losses}D
+                        </Text>
+                      </View>
+                    </View>
                   </View>
                   <Text style={styles.tableCell}>{row.played}</Text>
                   <Text style={styles.tableCell}>{row.goal_difference}</Text>
@@ -758,7 +952,7 @@ function MatchManager({ ownerId }: { ownerId: string }) {
             <>
               {standingsByGroup.map((group) => (
                 <SectionCard key={group.groupName} title={`Classificação · ${group.groupName}`}>
-                  <StandingsTable standings={group.standings} />
+                  <StandingsTable standings={group.standings} teams={participants} />
                 </SectionCard>
               ))}
             </>
@@ -774,7 +968,7 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                 onPress={() => void startKnockoutPhase()}
                 style={[formStyles.primaryButton, busy && formStyles.disabled]}>
                 {busy ? (
-                  <ActivityIndicator color="#071A2B" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={formStyles.primaryButtonText}>Gerar fase eliminatória</Text>
                 )}
@@ -792,7 +986,7 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                 onPress={() => void advanceRound()}
                 style={[formStyles.primaryButton, busy && formStyles.disabled]}>
                 {busy ? (
-                  <ActivityIndicator color="#071A2B" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={formStyles.primaryButtonText}>Gerar próxima fase</Text>
                 )}
@@ -810,34 +1004,60 @@ function MatchManager({ ownerId }: { ownerId: string }) {
                     ? `Rodada ${round}`
                     : `Fase eliminatória · Rodada ${round}`
               }>
-              {roundMatches.map((match) => (
-                <MatchResultRow
-                  key={`${match.id}:${match.home_score ?? ''}:${match.away_score ?? ''}:${match.home_penalty_score ?? ''}:${match.away_penalty_score ?? ''}:${match.starts_at ?? ''}`}
-                  match={match}
-                  teams={participants}
-                  players={players}
-                  events={events.filter((event) => event.match_id === match.id)}
-                  disabled={busy}
-                  readOnly={selectedTournament?.status === 'completed'}
-                  eventsDisabled={selectedTournament?.status !== 'active'}
-                  knockoutMatch={
-                    selectedTournament?.format !== 'round_robin' &&
-                    match.group_name === null
-                  }
-                  onSchedule={(startsAt) => void saveSchedule(match.id, startsAt)}
-                  onEvent={(teamId, playerId, eventType, minute) =>
-                    void addMatchEvent(match.id, teamId, playerId, eventType, minute)
-                  }
-                  onSave={(homeScore, awayScore, homePenaltyScore, awayPenaltyScore) =>
-                    void saveScore(
-                      match.id,
-                      homeScore,
-                      awayScore,
-                      homePenaltyScore,
-                      awayPenaltyScore
-                    )
-                  }
-                />
+              {roundMatches.map((match, index) => (
+                <View key={match.id} style={styles.matchFixtureItem}>
+                  <View style={styles.matchFixtureHeader}>
+                    <Text style={styles.matchFixtureNumber}>JOGO {index + 1}</Text>
+                    <Text style={styles.matchFixtureStatus}>
+                      {match.status === 'live'
+                        ? 'AO VIVO'
+                        : match.status === 'finished'
+                          ? 'ENCERRADO'
+                          : 'AGENDADO'}
+                    </Text>
+                  </View>
+                  <MatchResultRow
+                    match={match}
+                    teams={participants}
+                    players={players}
+                    registeredPlayers={registeredPlayers}
+                    events={events.filter((event) => event.match_id === match.id)}
+                    onManagePlayers={() => router.push('/clubs')}
+                    onSyncRoster={() => void syncTournamentRoster()}
+                    disabled={busy}
+                    readOnly={selectedTournament?.status === 'completed'}
+                    eventsDisabled={selectedTournament?.status !== 'active'}
+                    rosterSyncDisabled={selectedTournament?.status !== 'active'}
+                    knockoutMatch={
+                      selectedTournament?.format !== 'round_robin' &&
+                      match.group_name === null
+                    }
+                    onSchedule={(startsAt) => void saveSchedule(match.id, startsAt)}
+                    onEvent={(teamId, playerId, eventType, minute) =>
+                      void addMatchEvent(match.id, teamId, playerId, eventType, minute)
+                    }
+                    onRemoveEvent={(eventId) => void deleteMatchEvent(match.id, eventId)}
+                    onScoreChange={(homeScore, awayScore, homePenaltyScore, awayPenaltyScore) =>
+                      saveLiveScore(
+                        match.id,
+                        homeScore,
+                        awayScore,
+                        homePenaltyScore,
+                        awayPenaltyScore,
+                        match.status
+                      )
+                    }
+                    onSave={(homeScore, awayScore, homePenaltyScore, awayPenaltyScore) =>
+                      void saveScore(
+                        match.id,
+                        homeScore,
+                        awayScore,
+                        homePenaltyScore,
+                        awayPenaltyScore
+                      )
+                    }
+                  />
+                </View>
               ))}
             </SectionCard>
           ))}
@@ -869,7 +1089,13 @@ function OptionChip({
   );
 }
 
-function StandingsTable({ standings }: { standings: ReturnType<typeof calculateStandings> }) {
+function StandingsTable({
+  standings,
+  teams,
+}: {
+  standings: ReturnType<typeof calculateStandings>;
+  teams: TournamentClub[];
+}) {
   return (
     <>
       <View style={styles.tableHeader}>
@@ -883,10 +1109,19 @@ function StandingsTable({ standings }: { standings: ReturnType<typeof calculateS
         <View key={row.team_id} style={styles.tableRow}>
           <Text style={[styles.tableCell, styles.positionCell]}>{index + 1}</Text>
           <View style={styles.teamCell}>
-            <Text numberOfLines={1} style={styles.teamName}>{row.team_name}</Text>
-            <Text style={styles.teamRecord}>
-              {row.wins}V · {row.draws}E · {row.losses}D
-            </Text>
+            <View style={styles.standingIdentity}>
+              <ClubCrest
+                name={row.team_name}
+                path={teams.find((team) => team.id === row.team_id)?.crest_path_snapshot ?? null}
+                size={28}
+              />
+              <View style={styles.teamDetails}>
+                <Text numberOfLines={1} style={styles.teamName}>{row.team_name}</Text>
+                <Text style={styles.teamRecord}>
+                  {row.wins}V · {row.draws}E · {row.losses}D
+                </Text>
+              </View>
+            </View>
           </View>
           <Text style={styles.tableCell}>{row.played}</Text>
           <Text style={styles.tableCell}>{row.goal_difference}</Text>
@@ -902,22 +1137,32 @@ function MatchResultRow({
   match,
   teams,
   players,
+  registeredPlayers,
   events,
+  onManagePlayers,
+  onSyncRoster,
   disabled,
   readOnly,
   eventsDisabled,
+  rosterSyncDisabled,
   knockoutMatch,
   onSchedule,
   onEvent,
+  onScoreChange,
+  onRemoveEvent,
   onSave,
 }: {
   match: Match;
   teams: TournamentClub[];
   players: TournamentPlayer[];
+  registeredPlayers: ReturnType<typeof usePlayers>['players'];
   events: MatchEvent[];
+  onManagePlayers: () => void;
+  onSyncRoster: () => void;
   disabled: boolean;
   readOnly: boolean;
   eventsDisabled: boolean;
+  rosterSyncDisabled: boolean;
   knockoutMatch: boolean;
   onSchedule: (startsAt: string | null) => void;
   onEvent: (
@@ -926,6 +1171,13 @@ function MatchResultRow({
     eventType: MatchEventType,
     minute: number
   ) => void;
+  onScoreChange: (
+    homeScore: number,
+    awayScore: number,
+    homePenaltyScore: number | null,
+    awayPenaltyScore: number | null
+  ) => Promise<boolean>;
+  onRemoveEvent: (eventId: string) => void;
   onSave: (
     homeScore: number,
     awayScore: number,
@@ -935,173 +1187,212 @@ function MatchResultRow({
 }) {
   const homeTeam = teams.find((team) => team.id === match.home_team_id);
   const awayTeam = teams.find((team) => team.id === match.away_team_id);
-  const [homeScore, setHomeScore] = useState(
-    match.home_score === null ? '' : String(match.home_score)
+  const [homeScore, setHomeScore] = useState(match.home_score ?? 0);
+  const [awayScore, setAwayScore] = useState(match.away_score ?? 0);
+  const [homePenaltyScore, setHomePenaltyScore] = useState<number | null>(
+    match.home_penalty_score
   );
-  const [awayScore, setAwayScore] = useState(
-    match.away_score === null ? '' : String(match.away_score)
+  const [awayPenaltyScore, setAwayPenaltyScore] = useState<number | null>(
+    match.away_penalty_score
   );
-  const [homePenaltyScore, setHomePenaltyScore] = useState(
-    match.home_penalty_score === null ? '' : String(match.home_penalty_score)
-  );
-  const [awayPenaltyScore, setAwayPenaltyScore] = useState(
-    match.away_penalty_score === null ? '' : String(match.away_penalty_score)
-  );
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [scheduleValue, setScheduleValue] = useState(
-    formatLocalDateTime(match.starts_at)
-  );
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
-  const [eventsExpanded, setEventsExpanded] = useState(false);
+  const [scheduleValue, setScheduleValue] = useState<string | null>(match.starts_at);
+  const [editing, setEditing] = useState(false);
+  const [eventsExpanded, setEventsExpanded] = useState(match.status === 'live');
+  const [savingScore, setSavingScore] = useState(false);
+  const [scoreError, setScoreError] = useState<string | null>(null);
 
-  function submit() {
-    const home = Number(homeScore);
-    const away = Number(awayScore);
-    if (
-      homeScore.trim() === '' ||
-      awayScore.trim() === '' ||
-      !Number.isInteger(home) ||
-      !Number.isInteger(away) ||
-      home < 0 ||
-      away < 0
-    ) {
-      setValidationError('Informe dois placares inteiros iguais ou maiores que zero.');
+  async function changeScore(side: 'home' | 'away', change: number) {
+    if (savingScore || disabled || readOnly) {
       return;
     }
-    let homePenalties: number | null = null;
-    let awayPenalties: number | null = null;
-    if (knockoutMatch && home === away) {
-      homePenalties = Number(homePenaltyScore);
-      awayPenalties = Number(awayPenaltyScore);
-      if (
-        homePenaltyScore.trim() === '' ||
-        awayPenaltyScore.trim() === '' ||
-        !Number.isInteger(homePenalties) ||
-        !Number.isInteger(awayPenalties) ||
-        homePenalties < 0 ||
-        awayPenalties < 0 ||
-        homePenalties === awayPenalties
-      ) {
-        setValidationError('No mata-mata, informe o placar dos pênaltis e um vencedor.');
-        return;
-      }
+
+    const nextHome = side === 'home' ? Math.max(0, homeScore + change) : homeScore;
+    const nextAway = side === 'away' ? Math.max(0, awayScore + change) : awayScore;
+    if (nextHome === homeScore && nextAway === awayScore) {
+      return;
     }
-    setValidationError(null);
-    onSave(home, away, homePenalties, awayPenalties);
+
+    const nextHomePenalties = nextHome === nextAway ? homePenaltyScore : null;
+    const nextAwayPenalties = nextHome === nextAway ? awayPenaltyScore : null;
+    setHomeScore(nextHome);
+    setAwayScore(nextAway);
+    setHomePenaltyScore(nextHomePenalties);
+    setAwayPenaltyScore(nextAwayPenalties);
+    setSavingScore(true);
+    setScoreError(null);
+    const saved = await onScoreChange(
+      nextHome,
+      nextAway,
+      nextHomePenalties,
+      nextAwayPenalties
+    );
+    if (!saved) {
+      setHomeScore(match.home_score ?? 0);
+      setAwayScore(match.away_score ?? 0);
+      setHomePenaltyScore(match.home_penalty_score);
+      setAwayPenaltyScore(match.away_penalty_score);
+      setScoreError('Não foi possível salvar. Tente novamente.');
+    }
+    setSavingScore(false);
   }
 
-  function submitSchedule() {
-    if (!scheduleValue.trim()) {
-      setScheduleError(null);
-      onSchedule(null);
+  async function changePenalty(side: 'home' | 'away', change: number) {
+    if (savingScore || disabled || readOnly) {
+      return;
+    }
+    const nextHome = Math.max(
+      0,
+      (homePenaltyScore ?? 0) + (side === 'home' ? change : 0)
+    );
+    const nextAway = Math.max(
+      0,
+      (awayPenaltyScore ?? 0) + (side === 'away' ? change : 0)
+    );
+    if (
+      nextHome === (homePenaltyScore ?? 0) &&
+      nextAway === (awayPenaltyScore ?? 0)
+    ) {
       return;
     }
 
-    const startsAt = parseLocalDateTime(scheduleValue);
-    if (!startsAt) {
-      setScheduleError('Use uma data válida no formato AAAA-MM-DDTHH:mm.');
+    setHomePenaltyScore(nextHome);
+    setAwayPenaltyScore(nextAway);
+    setSavingScore(true);
+    setScoreError(null);
+    const saved = await onScoreChange(homeScore, awayScore, nextHome, nextAway);
+    if (!saved) {
+      setHomePenaltyScore(match.home_penalty_score);
+      setAwayPenaltyScore(match.away_penalty_score);
+      setScoreError('Não foi possível salvar os pênaltis. Tente novamente.');
+    }
+    setSavingScore(false);
+  }
+
+  function finishMatch() {
+    if (
+      knockoutMatch &&
+      homeScore === awayScore &&
+      (homePenaltyScore === null ||
+        awayPenaltyScore === null ||
+        homePenaltyScore === awayPenaltyScore)
+    ) {
+      setScoreError('No mata-mata empatado, informe os pênaltis e um vencedor.');
       return;
     }
-    setScheduleError(null);
-    onSchedule(startsAt);
+    setScoreError(null);
+    onSave(
+      homeScore,
+      awayScore,
+      homeScore === awayScore ? homePenaltyScore : null,
+      homeScore === awayScore ? awayPenaltyScore : null
+    );
   }
 
   return (
     <View>
-      <View style={styles.matchRow}>
-        <Text numberOfLines={1} style={[styles.matchTeam, styles.matchHome]}>
-          {homeTeam?.club_name_snapshot ?? 'Clube'}
-        </Text>
-        <TextInput
-          accessibilityLabel={`Gols de ${homeTeam?.club_name_snapshot ?? 'mandante'}`}
-          keyboardType="number-pad"
-          onChangeText={setHomeScore}
-          editable={!disabled && !readOnly}
-          style={[styles.scoreInput, readOnly && styles.readOnlyScoreInput]}
-          value={homeScore}
+      <View style={styles.matchSummary}>
+        <TeamScoreColumn
+          team={homeTeam}
+          score={match.home_score}
+          editable={editing && !readOnly}
+          disabled={disabled || savingScore}
+          side="home"
+          onChange={changeScore}
         />
         <Text style={styles.scoreSeparator}>×</Text>
-        <TextInput
-          accessibilityLabel={`Gols de ${awayTeam?.club_name_snapshot ?? 'visitante'}`}
-          keyboardType="number-pad"
-          onChangeText={setAwayScore}
-          editable={!disabled && !readOnly}
-          style={[styles.scoreInput, readOnly && styles.readOnlyScoreInput]}
-          value={awayScore}
+        <TeamScoreColumn
+          team={awayTeam}
+          score={match.away_score}
+          editable={editing && !readOnly}
+          disabled={disabled || savingScore}
+          side="away"
+          onChange={changeScore}
         />
-        <Text numberOfLines={1} style={[styles.matchTeam, styles.matchAway]}>
-          {awayTeam?.club_name_snapshot ?? 'Clube'}
-        </Text>
-        {readOnly ? (
-          <Text style={styles.finalResultLabel}>Resultado final</Text>
-        ) : (
+        {!readOnly && (
           <Pressable
             accessibilityRole="button"
             disabled={disabled}
-            onPress={submit}
-            style={[styles.saveScoreButton, disabled && styles.disabledButton]}>
-            <Text style={styles.saveScoreText}>Salvar placar</Text>
+            onPress={() => setEditing((current) => !current)}
+            style={[styles.editMatchButton, disabled && styles.disabledButton]}>
+            <Text style={styles.editMatchText}>
+              {editing
+                ? 'Concluir edição'
+                : match.status === 'finished'
+                  ? 'Editar resultado'
+                  : 'Editar partida'}
+            </Text>
           </Pressable>
         )}
-        {validationError && <Text style={styles.validationError}>{validationError}</Text>}
+        {match.starts_at && (
+          <Text style={styles.matchTimeLabel}>
+            {formatDateFieldValue(match.starts_at, 'datetime')}
+          </Text>
+        )}
       </View>
-      {knockoutMatch &&
-        homeScore.trim() !== '' &&
-        awayScore.trim() !== '' &&
-        Number(homeScore) === Number(awayScore) && (
-        <View style={styles.penaltyRow}>
-          <Text style={styles.penaltyLabel}>PÊNALTIS</Text>
-          <TextInput
-            accessibilityLabel={`Pênaltis de ${homeTeam?.club_name_snapshot ?? 'mandante'}`}
-            editable={!disabled && !readOnly}
-            keyboardType="number-pad"
-            onChangeText={setHomePenaltyScore}
-            placeholder="Casa"
-            placeholderTextColor="#8293A0"
-            style={styles.penaltyInput}
-            value={homePenaltyScore}
-          />
-          <Text style={styles.scoreSeparator}>×</Text>
-          <TextInput
-            accessibilityLabel={`Pênaltis de ${awayTeam?.club_name_snapshot ?? 'visitante'}`}
-            editable={!disabled && !readOnly}
-            keyboardType="number-pad"
-            onChangeText={setAwayPenaltyScore}
-            placeholder="Fora"
-            placeholderTextColor="#8293A0"
-            style={styles.penaltyInput}
-            value={awayPenaltyScore}
-          />
+      {editing && (
+        <View style={styles.matchEditPanel}>
+          {knockoutMatch && homeScore === awayScore && (
+            <View style={styles.penaltyRow}>
+              <Text style={styles.penaltyLabel}>PÊNALTIS</Text>
+              <ScoreStepper
+                label={`Pênaltis de ${homeTeam?.club_name_snapshot ?? 'mandante'}`}
+                value={homePenaltyScore ?? 0}
+                disabled={disabled || savingScore || readOnly}
+                onChange={(change) => void changePenalty('home', change)}
+              />
+              <Text style={styles.scoreSeparator}>×</Text>
+              <ScoreStepper
+                label={`Pênaltis de ${awayTeam?.club_name_snapshot ?? 'visitante'}`}
+                value={awayPenaltyScore ?? 0}
+                disabled={disabled || savingScore || readOnly}
+                onChange={(change) => void changePenalty('away', change)}
+              />
+            </View>
+          )}
+          {match.status !== 'finished' && (
+            <View style={styles.scheduleRow}>
+              <DateTimeField
+                label="Data e hora do jogo"
+                mode="datetime"
+                value={scheduleValue}
+                onChange={setScheduleValue}
+                clearable
+                disabled={disabled}
+              />
+              <Pressable
+                accessibilityRole="button"
+                disabled={disabled}
+                onPress={() => onSchedule(scheduleValue)}
+                style={[styles.saveScoreButton, disabled && styles.disabledButton]}>
+                <Text style={styles.saveScoreText}>Salvar horário</Text>
+              </Pressable>
+            </View>
+          )}
+          {match.status !== 'finished' && (
+            <Pressable
+              accessibilityRole="button"
+              disabled={disabled || savingScore}
+              onPress={finishMatch}
+              style={[
+                styles.finishMatchButton,
+                (disabled || savingScore) && styles.disabledButton,
+              ]}>
+              <Text style={styles.finishMatchText}>Encerrar partida</Text>
+            </Pressable>
+          )}
         </View>
       )}
-      {!readOnly && match.status !== 'finished' && (
-        <View style={styles.scheduleRow}>
-          <TextInput
-            accessibilityLabel="Data e hora da partida"
-            editable={!disabled}
-            onChangeText={setScheduleValue}
-            placeholder="Data/hora · AAAA-MM-DDTHH:mm"
-            placeholderTextColor="#8293A0"
-            style={styles.scheduleInput}
-            value={scheduleValue}
-          />
-          <Pressable
-            accessibilityRole="button"
-            disabled={disabled}
-            onPress={submitSchedule}
-            style={[styles.saveScoreButton, disabled && styles.disabledButton]}>
-            <Text style={styles.saveScoreText}>Agendar</Text>
-          </Pressable>
-          {scheduleError && <Text style={styles.validationError}>{scheduleError}</Text>}
-        </View>
-      )}
+      {savingScore && <Text style={styles.saveStatus}>Salvando placar…</Text>}
+      {scoreError && <Text style={styles.validationError}>{scoreError}</Text>}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: eventsExpanded }}
         onPress={() => setEventsExpanded((expanded) => !expanded)}
         style={styles.eventsToggle}>
         <Text style={styles.eventsToggleText}>
-          {eventsExpanded ? 'Ocultar eventos' : `Eventos da partida${events.length ? ` · ${events.length}` : ''}`}
+          {eventsExpanded
+            ? 'Ocultar jogadores e estatísticas'
+            : `⚽ Jogadores e estatísticas${match.status === 'live' ? ' · AO VIVO' : ''}${events.length ? ` · ${events.length}` : ''}`}
         </Text>
       </Pressable>
       {eventsExpanded && (
@@ -1109,11 +1400,97 @@ function MatchResultRow({
           match={match}
           teams={teams}
           players={players}
+          registeredPlayers={registeredPlayers}
           events={events}
+          onManagePlayers={onManagePlayers}
+          onSyncRoster={onSyncRoster}
+          rosterSyncDisabled={disabled || rosterSyncDisabled}
           disabled={disabled || readOnly || eventsDisabled || match.status === 'finished'}
           onEvent={onEvent}
+          onRemoveEvent={onRemoveEvent}
         />
       )}
+    </View>
+  );
+}
+
+function TeamScoreColumn({
+  team,
+  score,
+  editable,
+  disabled,
+  side,
+  onChange,
+}: {
+  team: TournamentClub | undefined;
+  score: number | null;
+  editable: boolean;
+  disabled: boolean;
+  side: 'home' | 'away';
+  onChange: (side: 'home' | 'away', change: number) => void;
+}) {
+  return (
+    <View style={styles.scoreColumn}>
+      {team && (
+        <>
+          <ClubCrest
+            name={team.club_name_snapshot}
+            path={team.crest_path_snapshot}
+            size={32}
+          />
+          <Text numberOfLines={1} style={styles.scoreTeamName}>
+            {team.club_name_snapshot}
+          </Text>
+        </>
+      )}
+      {editable ? (
+        <ScoreStepper
+          label={`Gols de ${team?.club_name_snapshot ?? (side === 'home' ? 'mandante' : 'visitante')}`}
+          value={score ?? 0}
+          disabled={disabled}
+          onChange={(change) => onChange(side, change)}
+        />
+      ) : (
+        <Text style={styles.summaryScore}>{score ?? '–'}</Text>
+      )}
+    </View>
+  );
+}
+
+function ScoreStepper({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  disabled: boolean;
+  onChange: (change: number) => void;
+}) {
+  return (
+    <View style={styles.scoreStepper}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Aumentar ${label.toLocaleLowerCase('pt-BR')}`}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => onChange(1)}
+        style={[styles.scoreArrowButton, disabled && styles.disabledButton]}>
+        <Text style={styles.scoreArrowText}>▲</Text>
+      </Pressable>
+      <Text accessibilityLabel={`${value} ${label}`} style={styles.stepperValue}>
+        {value}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Diminuir ${label.toLocaleLowerCase('pt-BR')}`}
+        accessibilityState={{ disabled: disabled || value === 0 }}
+        disabled={disabled || value === 0}
+        onPress={() => onChange(-1)}
+        style={[styles.scoreArrowButton, (disabled || value === 0) && styles.disabledButton]}>
+        <Text style={styles.scoreArrowText}>▼</Text>
+      </Pressable>
     </View>
   );
 }
@@ -1122,26 +1499,38 @@ function MatchEventPanel({
   match,
   teams,
   players,
+  registeredPlayers,
   events,
+  onManagePlayers,
+  onSyncRoster,
   disabled,
+  rosterSyncDisabled,
   onEvent,
+  onRemoveEvent,
 }: {
   match: Match;
   teams: TournamentClub[];
   players: TournamentPlayer[];
+  registeredPlayers: ReturnType<typeof usePlayers>['players'];
   events: MatchEvent[];
+  onManagePlayers: () => void;
+  onSyncRoster: () => void;
   disabled: boolean;
+  rosterSyncDisabled: boolean;
   onEvent: (
     teamId: string,
     playerId: string,
     eventType: MatchEventType,
     minute: number
   ) => void;
+  onRemoveEvent: (eventId: string) => void;
 }) {
   const [minuteText, setMinuteText] = useState('0');
   const [minuteError, setMinuteError] = useState<string | null>(null);
   const homeTeam = teams.find((team) => team.id === match.home_team_id);
   const awayTeam = teams.find((team) => team.id === match.away_team_id);
+  const [selectedTeamId, setSelectedTeamId] = useState(homeTeam?.id ?? awayTeam?.id ?? '');
+  const selectedTeam = [homeTeam, awayTeam].find((team) => team?.id === selectedTeamId);
 
   function record(teamId: string, playerId: string, eventType: MatchEventType) {
     const minute = Number(minuteText);
@@ -1155,6 +1544,12 @@ function MatchEventPanel({
 
   return (
     <View style={styles.eventPanel}>
+      {match.status === 'finished' && (
+        <Text style={styles.eventFinishedNote}>
+          Partida encerrada: os eventos ficam somente para consulta. O banco bloqueia novos
+          registros após o encerramento.
+        </Text>
+      )}
       <View style={styles.minuteRow}>
         <Text style={styles.minuteLabel}>MINUTO</Text>
         <TextInput
@@ -1166,60 +1561,167 @@ function MatchEventPanel({
           style={styles.minuteInput}
           value={minuteText}
         />
-        <Text style={styles.minuteHint}>Escolha o jogador e toque no evento.</Text>
+        <Text style={styles.minuteHint}>Use + ou - ao lado de cada estatística.</Text>
       </View>
       {minuteError && <Text style={styles.validationError}>{minuteError}</Text>}
-      {[homeTeam, awayTeam].map((team) => {
-        if (!team) {
-          return null;
-        }
-        const teamPlayers = players.filter((player) => player.team_id === team.id);
-        return (
-          <View key={team.id} style={styles.eventTeam}>
-            <Text style={styles.eventTeamName}>{team.club_name_snapshot}</Text>
-            {teamPlayers.length === 0 ? (
-              <Text style={styles.eventEmpty}>Nenhum jogador associado a esta equipe.</Text>
-            ) : (
-              teamPlayers.map((player) => (
-                <View key={player.id} style={styles.eventPlayerRow}>
-                  <View style={styles.eventPlayerInfo}>
-                    <Text numberOfLines={1} style={styles.eventPlayerName}>
-                      {player.player_name_snapshot}
-                    </Text>
-                    {player.position_snapshot ? (
-                      <Text style={styles.eventPlayerPosition}>{player.position_snapshot}</Text>
-                    ) : null}
+      <View style={styles.eventTeamChoices}>
+        {[homeTeam, awayTeam].map((team) =>
+          team ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedTeamId === team.id }}
+              key={team.id}
+              onPress={() => setSelectedTeamId(team.id)}
+              style={[
+                styles.eventTeamChoice,
+                selectedTeamId === team.id && styles.selectedEventTeamChoice,
+              ]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.eventTeamChoiceText,
+                  selectedTeamId === team.id && styles.selectedEventTeamChoiceText,
+                ]}>
+                {team.club_name_snapshot}
+              </Text>
+            </Pressable>
+          ) : null
+        )}
+      </View>
+      {selectedTeam && (
+        <View style={styles.eventTeam}>
+          <Text style={styles.eventTeamName}>{selectedTeam.club_name_snapshot}</Text>
+          {players.filter((player) => player.team_id === selectedTeam.id).length === 0 ? (
+            <View style={styles.eventEmptyBlock}>
+              {registeredPlayers.filter((player) => player.club_id === selectedTeam.club_id).length >
+              0 ? (
+                <>
+                  <Text style={styles.eventEmpty}>
+                    {registeredPlayers.filter((player) => player.club_id === selectedTeam.club_id).length}{' '}
+                    atleta(s) cadastrado(s) no clube não foram incluídos no elenco histórico deste campeonato.
+                  </Text>
+                  {registeredPlayers
+                    .filter((player) => player.club_id === selectedTeam.club_id)
+                    .map((player) => (
+                      <Text key={player.id} style={styles.eventPlayerName}>
+                        {player.name}
+                      </Text>
+                    ))}
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={rosterSyncDisabled}
+                    onPress={onSyncRoster}
+                    style={[
+                      styles.syncRosterButton,
+                      rosterSyncDisabled && styles.disabledButton,
+                    ]}>
+                    <Text style={styles.eventManageLink}>Atualizar elenco do campeonato</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Text style={styles.eventEmpty}>
+                  Nenhum atleta cadastrado para este clube. Cadastre jogadores em Cadastros.
+                </Text>
+              )}
+              <Pressable accessibilityRole="button" onPress={onManagePlayers}>
+                <Text style={styles.eventManageLink}>Abrir cadastros</Text>
+              </Pressable>
+            </View>
+          ) : (
+            players
+              .filter((player) => player.team_id === selectedTeam.id)
+              .map((player) => {
+                const playerEvents = events.filter(
+                  (event) =>
+                    event.team_id === selectedTeam.id &&
+                    event.tournament_player_id === player.id
+                );
+                const eventsOfType = (type: MatchEventType) =>
+                  playerEvents
+                    .filter((event) => event.event_type === type)
+                    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+                const countOf = (type: MatchEventType) => eventsOfType(type).length;
+                const removeLast = (type: MatchEventType) => {
+                  const matchingEvents = eventsOfType(type);
+                  const lastEvent = matchingEvents[matchingEvents.length - 1];
+                  if (lastEvent) {
+                    onRemoveEvent(lastEvent.id);
+                  }
+                };
+
+                return (
+                  <View key={player.id} style={styles.eventPlayerRow}>
+                    <View style={styles.eventPlayerInfo}>
+                      <Text numberOfLines={1} style={styles.eventPlayerName}>
+                        {player.player_name_snapshot}
+                      </Text>
+                      {player.position_snapshot ? (
+                        <Text style={styles.eventPlayerPosition}>{player.position_snapshot}</Text>
+                      ) : null}
+                    </View>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.eventActionsScroll}
+                      contentContainerStyle={styles.eventActions}>
+                      <EventCounter
+                        label="Gols"
+                        value={countOf('goal')}
+                        icon="⚽"
+                        color="#21834D"
+                        disabled={disabled}
+                        onDecrement={() => removeLast('goal')}
+                        onIncrement={() => record(selectedTeam.id, player.id, 'goal')}
+                      />
+                      <EventCounter
+                        label="Assistências"
+                        value={countOf('assist')}
+                        icon="↗"
+                        color="#4383B5"
+                        disabled={disabled}
+                        onDecrement={() => removeLast('assist')}
+                        onIncrement={() => record(selectedTeam.id, player.id, 'assist')}
+                      />
+                      <EventCounter
+                        label="Amarelo"
+                        value={countOf('yellow_card')}
+                        max={2}
+                        color="#D19B14"
+                        cardColor="#E1B622"
+                        disabled={disabled}
+                        onDecrement={() => removeLast('yellow_card')}
+                        onIncrement={() => record(selectedTeam.id, player.id, 'yellow_card')}
+                      />
+                      <EventCounter
+                        label="Vermelho"
+                        value={countOf('red_card')}
+                        max={1}
+                        color="#CF4545"
+                        cardColor="#CF4545"
+                        disabled={disabled}
+                        onDecrement={() => removeLast('red_card')}
+                        onIncrement={() => record(selectedTeam.id, player.id, 'red_card')}
+                      />
+                      <EventCounter
+                        label="Substituições"
+                        value={countOf('substitution')}
+                        icon="↔"
+                        color="#687784"
+                        disabled={disabled}
+                        onDecrement={() => removeLast('substitution')}
+                        onIncrement={() => record(selectedTeam.id, player.id, 'substitution')}
+                      />
+                    </ScrollView>
                   </View>
-                  <View style={styles.eventActions}>
-                    <EventAction
-                      label="Gol"
-                      disabled={disabled}
-                      color="#A8D96C"
-                      onPress={() => record(team.id, player.id, 'goal')}
-                    />
-                    <EventAction
-                      label="Amarelo"
-                      disabled={disabled}
-                      color="#F2C66D"
-                      onPress={() => record(team.id, player.id, 'yellow_card')}
-                    />
-                    <EventAction
-                      label="Vermelho"
-                      disabled={disabled}
-                      color="#FF7777"
-                      onPress={() => record(team.id, player.id, 'red_card')}
-                    />
-                  </View>
-                </View>
-              ))
-            )}
-          </View>
-        );
-      })}
+                );
+              })
+          )}
+        </View>
+      )}
       <View style={styles.eventHistory}>
-        <Text style={styles.eventTeamName}>Lances registrados</Text>
+        <Text style={styles.eventTeamName}>Histórico da partida</Text>
         {events.length === 0 ? (
-          <Text style={styles.eventEmpty}>Ainda não há gols ou cartões nesta partida.</Text>
+          <Text style={styles.eventEmpty}>Ainda não há estatísticas nesta partida.</Text>
         ) : (
           events.map((event) => (
             <Text key={event.id} style={styles.eventHistoryEntry}>
@@ -1233,26 +1735,64 @@ function MatchEventPanel({
   );
 }
 
-function EventAction({
+function EventCounter({
   label,
+  value,
+  max,
   disabled,
   color,
-  onPress,
+  icon,
+  cardColor,
+  onDecrement,
+  onIncrement,
 }: {
   label: string;
+  value: number;
+  max?: number;
   disabled: boolean;
   color: string;
-  onPress: () => void;
+  icon?: string;
+  cardColor?: string;
+  onDecrement: () => void;
+  onIncrement: () => void;
 }) {
+  const canIncrement = !disabled && (max === undefined || value < max);
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Registrar ${label}`}
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.eventAction, { borderColor: color }, disabled && styles.disabledButton]}>
-      <Text style={[styles.eventActionText, { color }]}>{label}</Text>
-    </Pressable>
+    <View style={styles.eventCounter}>
+      <View style={styles.eventCounterValueRow}>
+        {cardColor ? (
+          <View style={[styles.eventCardIndicator, { backgroundColor: cardColor }]} />
+        ) : (
+          <Text style={[styles.eventCounterIcon, { color }]}>{icon}</Text>
+        )}
+        <Text
+          accessibilityLabel={`${value} ${label.toLocaleLowerCase('pt-BR')}`}
+          style={styles.counterValue}>
+          {value}
+        </Text>
+      </View>
+      <View style={styles.eventCounterActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Diminuir ${label.toLocaleLowerCase('pt-BR')}`}
+          accessibilityState={{ disabled: disabled || value === 0 }}
+          disabled={disabled || value === 0}
+          onPress={onDecrement}
+          style={[styles.counterAction, (disabled || value === 0) && styles.disabledButton]}>
+          <Text style={[styles.counterActionText, { color }]}>−</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Aumentar ${label.toLocaleLowerCase('pt-BR')}${max ? `, máximo ${max}` : ''}`}
+          accessibilityState={{ disabled: !canIncrement }}
+          disabled={!canIncrement}
+          onPress={onIncrement}
+          style={[styles.counterAction, !canIncrement && styles.disabledButton]}>
+          <Text style={[styles.counterActionText, { color }]}>+</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -1262,49 +1802,15 @@ function eventLabel(eventType: MatchEventType): string {
       return 'Gol';
     case 'own_goal':
       return 'Gol contra';
+    case 'assist':
+      return 'Assistência';
+    case 'substitution':
+      return 'Substituição';
     case 'yellow_card':
       return 'Cartão amarelo';
     case 'red_card':
       return 'Cartão vermelho';
   }
-}
-
-function formatLocalDateTime(value: string | null): string {
-  if (!value) {
-    return '';
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-}
-
-function parseLocalDateTime(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
-  if (!match) {
-    return null;
-  }
-  const [, yearText, monthText, dayText, hourText, minuteText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
-  const date = new Date(year, month - 1, day, hour, minute);
-  if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day ||
-    date.getHours() !== hour ||
-    date.getMinutes() !== minute
-  ) {
-    return null;
-  }
-  return date.toISOString();
 }
 
 function makeGroupNames(count: number): string[] {
@@ -1314,6 +1820,23 @@ function makeGroupNames(count: number): string[] {
 }
 
 const styles = StyleSheet.create({
+  libraryLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  libraryLink: {
+    alignSelf: 'flex-start',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  libraryLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   loader: {
     marginTop: 28,
   },
@@ -1323,7 +1846,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   sectionLabel: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.2,
@@ -1334,20 +1857,20 @@ const styles = StyleSheet.create({
   },
   secondaryAction: {
     alignSelf: 'flex-start',
-    backgroundColor: '#1A3A46',
+    backgroundColor: '#E8F3EB',
     borderRadius: 9,
     marginTop: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
   secondaryActionText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 12,
     fontWeight: '700',
   },
   tableHeader: {
     alignItems: 'center',
-    borderBottomColor: '#365265',
+    borderBottomColor: '#CDD8D0',
     borderBottomWidth: 1,
     flexDirection: 'row',
     marginTop: 16,
@@ -1355,47 +1878,87 @@ const styles = StyleSheet.create({
   },
   tableRow: {
     alignItems: 'center',
-    borderBottomColor: '#294357',
+    borderBottomColor: '#DDE5DE',
     borderBottomWidth: 1,
     flexDirection: 'row',
     minHeight: 55,
   },
   tableCell: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 12,
     textAlign: 'center',
     width: 38,
   },
   positionCell: {
-    color: '#A8D96C',
+    color: '#21834D',
     width: 28,
   },
   teamCell: {
     flex: 1,
     minWidth: 0,
   },
+  standingIdentity: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  teamDetails: {
+    flex: 1,
+    minWidth: 0,
+  },
   teamName: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 13,
     fontWeight: '700',
   },
   teamRecord: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 10,
     marginTop: 3,
   },
   pointsCell: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontWeight: '800',
   },
   tableLegend: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 11,
     marginTop: 12,
   },
+  matchFixtureItem: {
+    backgroundColor: '#F8FAF8',
+    borderColor: '#DDE5DE',
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 10,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+  },
+  matchFixtureHeader: {
+    alignItems: 'center',
+    borderBottomColor: '#E4EAE5',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+    paddingBottom: 7,
+    paddingTop: 9,
+  },
+  matchFixtureNumber: {
+    color: '#66736A',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+  },
+  matchFixtureStatus: {
+    color: '#7B877F',
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
   matchRow: {
     alignItems: 'center',
-    borderTopColor: '#294357',
+    borderTopColor: '#DDE5DE',
     borderTopWidth: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1403,59 +1966,174 @@ const styles = StyleSheet.create({
     marginTop: 13,
     paddingTop: 13,
   },
-  scheduleRow: {
+  matchSummary: {
     alignItems: 'center',
-    borderTopColor: '#294357',
+    borderTopColor: '#DDE5DE',
     borderTopWidth: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginTop: 13,
+    paddingTop: 13,
+  },
+  matchEditPanel: {
+    borderTopColor: '#DDE5DE',
+    borderTopWidth: 1,
+    marginTop: 10,
+    paddingTop: 10,
+  },
+  finishMatchButton: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: '#21834D',
+    borderRadius: 9,
+    justifyContent: 'center',
+    marginTop: 10,
+    minHeight: 40,
+    paddingHorizontal: 14,
+  },
+  finishMatchText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  saveStatus: {
+    color: '#66736A',
+    fontSize: 10,
+    marginTop: 5,
+  },
+  scoreColumn: {
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  scoreTeamName: {
+    color: '#17221A',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 5,
+    maxWidth: '100%',
+    textAlign: 'center',
+  },
+  scoreStepper: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 5,
+    marginTop: 5,
+  },
+  scoreArrowButton: {
+    alignItems: 'center',
+    backgroundColor: '#E8F3EB',
+    borderRadius: 7,
+    height: 34,
+    justifyContent: 'center',
+    width: 36,
+  },
+  scoreArrowText: {
+    color: '#21834D',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  stepperValue: {
+    color: '#17221A',
+    fontSize: 24,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '900',
+    minWidth: 30,
+    textAlign: 'center',
+  },
+  summaryScore: {
+    color: '#17221A',
+    fontSize: 18,
+    fontWeight: '800',
+    minWidth: 22,
+    textAlign: 'center',
+  },
+  matchTimeLabel: {
+    color: '#66736A',
+    flexBasis: '100%',
+    fontSize: 11,
+    marginTop: 5,
+    textAlign: 'center',
+  },
+  editMatchButton: {
+    alignItems: 'center',
+    backgroundColor: '#E8F3EB',
+    borderRadius: 8,
+    justifyContent: 'center',
+    minHeight: 34,
+    paddingHorizontal: 10,
+  },
+  editMatchText: {
+    color: '#21834D',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  scheduleRow: {
+    alignItems: 'stretch',
+    borderTopColor: '#DDE5DE',
+    borderTopWidth: 1,
+    flexDirection: 'column',
     flexWrap: 'wrap',
     gap: 8,
     marginTop: 10,
     paddingTop: 10,
   },
-  scheduleInput: {
-    backgroundColor: '#071A2B',
-    borderColor: '#365265',
-    borderRadius: 8,
-    borderWidth: 1,
-    color: '#F6F8F3',
-    flex: 1,
-    fontSize: 13,
-    minHeight: 38,
-    minWidth: 190,
-    paddingHorizontal: 10,
+  cancelEditButton: {
+    alignSelf: 'flex-start',
+    marginTop: 7,
+    minHeight: 32,
+    justifyContent: 'center',
+  },
+  cancelEditText: {
+    color: '#66736A',
+    fontSize: 11,
+    fontWeight: '700',
   },
   matchTeam: {
-    color: '#F6F8F3',
+    color: '#17221A',
     flex: 1,
     fontSize: 12,
     fontWeight: '600',
     minWidth: 50,
   },
+  matchTeamIdentity: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 4,
+    minWidth: 0,
+  },
   matchHome: {
-    textAlign: 'right',
+    justifyContent: 'flex-end',
   },
   matchAway: {
+    justifyContent: 'flex-start',
+  },
+  matchHomeText: {
+    textAlign: 'right',
+  },
+  matchAwayText: {
     textAlign: 'left',
   },
   scoreInput: {
-    backgroundColor: '#071A2B',
-    borderColor: '#365265',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#CDD8D0',
     borderRadius: 8,
     borderWidth: 1,
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 15,
     height: 38,
     textAlign: 'center',
     width: 40,
   },
   readOnlyScoreInput: {
-    backgroundColor: '#10293A',
-    borderColor: '#294357',
+    backgroundColor: '#EEF3EF',
+    borderColor: '#DDE5DE',
     opacity: 0.9,
   },
   scoreSeparator: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 13,
   },
   penaltyRow: {
@@ -1472,11 +2150,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   penaltyInput: {
-    backgroundColor: '#071A2B',
+    backgroundColor: '#FFFFFF',
     borderColor: '#8C7044',
     borderRadius: 8,
     borderWidth: 1,
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 13,
     height: 36,
     textAlign: 'center',
@@ -1490,15 +2168,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   eventsToggleText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 12,
     fontWeight: '700',
   },
   eventPanel: {
-    borderTopColor: '#294357',
+    borderTopColor: '#DDE5DE',
     borderTopWidth: 1,
     marginTop: 8,
     paddingTop: 12,
+  },
+  eventFinishedNote: {
+    backgroundColor: '#F4F6F4',
+    borderRadius: 8,
+    color: '#66736A',
+    fontSize: 11,
+    marginBottom: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   minuteRow: {
     alignItems: 'center',
@@ -1507,32 +2194,67 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   minuteLabel: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 9,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
   minuteInput: {
-    backgroundColor: '#071A2B',
-    borderColor: '#365265',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#CDD8D0',
     borderRadius: 8,
     borderWidth: 1,
-    color: '#F6F8F3',
+    color: '#17221A',
     minHeight: 36,
     paddingHorizontal: 10,
     textAlign: 'center',
     width: 58,
   },
   minuteHint: {
-    color: '#8293A0',
+    color: '#7B877F',
     flex: 1,
     fontSize: 11,
   },
   eventTeam: {
     marginTop: 14,
   },
+  syncRosterButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E8F3EB',
+    borderRadius: 8,
+    marginTop: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  eventTeamChoices: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  eventTeamChoice: {
+    borderColor: '#DDE5DE',
+    borderRadius: 9,
+    borderWidth: 1,
+    maxWidth: '100%',
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  selectedEventTeamChoice: {
+    backgroundColor: '#E8F3EB',
+    borderColor: '#21834D',
+  },
+  eventTeamChoiceText: {
+    color: '#66736A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  selectedEventTeamChoiceText: {
+    color: '#21834D',
+  },
   eventTeamName: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5,
@@ -1540,84 +2262,124 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   eventEmpty: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 12,
-    paddingVertical: 8,
   },
-  eventPlayerRow: {
-    alignItems: 'center',
-    borderTopColor: '#1C3A4E',
-    borderTopWidth: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  eventEmptyBlock: {
     gap: 8,
     paddingVertical: 8,
   },
-  eventPlayerInfo: {
-    flex: 1,
-    minWidth: 100,
-  },
-  eventPlayerName: {
-    color: '#F6F8F3',
+  eventManageLink: {
+    color: '#21834D',
     fontSize: 12,
     fontWeight: '700',
   },
+  eventPlayerRow: {
+    alignItems: 'center',
+    borderBottomColor: '#DDE5DE',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    gap: 4,
+    minHeight: 40,
+    paddingHorizontal: 2,
+    paddingVertical: 3,
+  },
+  eventPlayerInfo: {
+    flexShrink: 0,
+    width: 82,
+  },
+  eventPlayerName: {
+    color: '#17221A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   eventPlayerPosition: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 10,
     marginTop: 2,
   },
   eventActions: {
     alignItems: 'center',
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 5,
+    gap: 3,
   },
-  eventAction: {
-    borderRadius: 7,
-    borderWidth: 1,
-    minHeight: 30,
+  eventActionsScroll: {
+    flex: 1,
+    minWidth: 0,
+  },
+  eventCounter: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 2,
     justifyContent: 'center',
-    paddingHorizontal: 7,
+    minHeight: 36,
+    paddingHorizontal: 1,
   },
-  eventActionText: {
+  eventCounterValueRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 3,
+    justifyContent: 'center',
+  },
+  eventCounterIcon: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  eventCardIndicator: {
+    borderRadius: 2,
+    height: 12,
+    width: 8,
+  },
+  eventCounterActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 0,
+  },
+  counterAction: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 36,
+    width: 30,
+  },
+  counterActionText: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  counterValue: {
+    color: '#17221A',
     fontSize: 10,
-    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+    minWidth: 8,
+    textAlign: 'center',
   },
   eventHistory: {
-    borderTopColor: '#294357',
+    borderTopColor: '#DDE5DE',
     borderTopWidth: 1,
     marginTop: 12,
     paddingTop: 12,
   },
   eventHistoryEntry: {
-    color: '#D5E0E6',
+    color: '#38463D',
     fontSize: 12,
     marginTop: 5,
   },
   saveScoreButton: {
-    backgroundColor: '#1A3A46',
+    backgroundColor: '#E8F3EB',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
   saveScoreText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 11,
     fontWeight: '700',
   },
   disabledButton: {
     opacity: 0.55,
   },
-  finalResultLabel: {
-    color: '#A8D96C',
-    flexBasis: '100%',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'right',
-  },
   validationError: {
-    color: '#FF8B8B',
+    color: '#B83E3E',
     flexBasis: '100%',
     fontSize: 11,
     textAlign: 'right',

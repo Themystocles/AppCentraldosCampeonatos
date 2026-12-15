@@ -15,12 +15,14 @@ import { useRouter } from 'expo-router';
 import { AuthForm } from '@src/components/auth/AuthForm';
 import { ClubCrest } from '@src/components/clubs/ClubCrest';
 import { SectionCard, StatusMessage } from '@src/components/layout/AdminPage';
-import { SponsorCarousel } from '@src/components/sponsors/SponsorCarousel';
 import { useAuth } from '@src/contexts/AuthContext';
 import { availableThemes, useAppTheme } from '@src/contexts/ThemeContext';
-import { useClubs } from '@src/hooks/useClubs';
 import { useTournaments } from '@src/hooks/useTournaments';
-import { listTodayMatches, UpcomingMatch } from '@src/repositories/dashboardRepository';
+import {
+  listRecentMatches,
+  listTodayMatches,
+  UpcomingMatch,
+} from '@src/repositories/dashboardRepository';
 import { getSupabaseConfigurationError } from '@src/services/supabase/client';
 import {
   Tournament,
@@ -32,10 +34,11 @@ import { getErrorMessage } from '@src/utils/errors';
 
 export default function TournamentsScreen() {
   const { session, loading: authLoading, error: authError, signOut } = useAuth();
+  const { theme } = useAppTheme();
 
   if (authError && !session) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
         <View style={styles.container}>
           <BrandHeader />
           <Text style={styles.error}>{authError}</Text>
@@ -47,7 +50,7 @@ export default function TournamentsScreen() {
 
   if (!session) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
         <ScrollView contentContainerStyle={styles.container}>
           <BrandHeader />
           {authLoading && (
@@ -91,7 +94,6 @@ function TournamentDashboard({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const { tournaments, loading, error, refresh, addTournament, archive, complete, update } =
     useTournaments(userId);
-  const { clubs, loading: clubsLoading, error: clubsError } = useClubs(userId);
   const [name, setName] = useState('');
   const [format, setFormat] = useState<TournamentFormat>('round_robin');
   const [busy, setBusy] = useState(false);
@@ -103,6 +105,14 @@ function TournamentDashboard({
     matches: UpcomingMatch[];
   } | null>(null);
   const [upcomingFailure, setUpcomingFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [recentState, setRecentState] = useState<{
+    key: string;
+    matches: UpcomingMatch[];
+  } | null>(null);
+  const [recentFailure, setRecentFailure] = useState<{
     key: string;
     message: string;
   } | null>(null);
@@ -119,6 +129,17 @@ function TournamentDashboard({
     [tournaments]
   );
   const activeTournamentsKey = activeTournaments.map((tournament) => tournament.id).join('|');
+  const recentTournaments = useMemo(
+    () =>
+      tournaments.filter(
+        (tournament) =>
+          tournament.status === 'active' || tournament.status === 'completed'
+      ),
+    [tournaments]
+  );
+  const recentTournamentsKey = recentTournaments
+    .map((tournament) => `${tournament.id}:${tournament.status}`)
+    .join('|');
 
   useEffect(() => {
     if (loading) {
@@ -150,6 +171,33 @@ function TournamentDashboard({
     };
   }, [activeTournaments, activeTournamentsKey, loading]);
 
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+
+    let active = true;
+    void listRecentMatches(recentTournaments)
+      .then((matches) => {
+        if (active) {
+          setRecentState({ key: recentTournamentsKey, matches });
+          setRecentFailure(null);
+        }
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setRecentFailure({
+            key: recentTournamentsKey,
+            message: getErrorMessage(loadError, 'Não foi possível carregar as partidas recentes.'),
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [loading, recentTournaments, recentTournamentsKey]);
+
   const upcomingMatches =
     upcomingState?.key === activeTournamentsKey ? upcomingState.matches : [];
   const upcomingError =
@@ -159,6 +207,15 @@ function TournamentDashboard({
     activeTournaments.length > 0 &&
     upcomingState?.key !== activeTournamentsKey &&
     upcomingError === null;
+  const recentMatches =
+    recentState?.key === recentTournamentsKey ? recentState.matches : [];
+  const recentError =
+    recentFailure?.key === recentTournamentsKey ? recentFailure.message : null;
+  const recentLoading =
+    !loading &&
+    recentTournaments.length > 0 &&
+    recentState?.key !== recentTournamentsKey &&
+    recentError === null;
 
   async function create() {
     if (!name.trim()) {
@@ -171,6 +228,7 @@ function TournamentDashboard({
     try {
       await addTournament(name, format);
       setName('');
+      router.push('/matches');
     } catch (createError) {
       setFormError(getErrorMessage(createError, 'Não foi possível criar o torneio.'));
     } finally {
@@ -234,7 +292,7 @@ function TournamentDashboard({
           </View>
           <View style={styles.brandIdentity}>
             <Text style={[styles.eyebrow, { color: theme.accent }]}>
-              CENTRAL DOS TORNEIOS
+              COPA FÁCIL
             </Text>
             <Text numberOfLines={1} style={[styles.accountEmail, { color: theme.mutedText }]}>
               {email ?? 'Sua temporada esportiva'}
@@ -255,59 +313,70 @@ function TournamentDashboard({
           </Pressable>
         </View>
 
-        <View
-          style={[
-            styles.welcomeCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}>
-          <View style={styles.welcomeCopy}>
-            <Text style={[styles.welcomeEyebrow, { color: theme.accent }]}>
-              {new Date().toLocaleDateString('pt-BR', {
-                weekday: 'long',
-                day: '2-digit',
-                month: 'long',
-              }).toUpperCase()}
-            </Text>
-            <Text style={[styles.welcomeTitle, { color: theme.text }]}>
-              Olá, {displayName}!
-            </Text>
-            <Text style={[styles.welcomeSubtitle, { color: theme.mutedText }]}>
-              Acompanhe a temporada e deixe cada jogo contar.
-            </Text>
+        <SectionCard
+          title="Novo campeonato"
+          subtitle="Comece pelo nome e pelo formato. Depois, cadastre os clubes e monte as partidas.">
+          <TextInput
+            onChangeText={setName}
+            placeholder="Nome do campeonato"
+            placeholderTextColor={theme.mutedText}
+            style={styles.input}
+            value={name}
+          />
+          <Text style={styles.fieldLabel}>FORMATO</Text>
+          <View style={styles.formatList}>
+            {tournamentFormats.map((item) => {
+              const selected = item.value === format;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  key={item.value}
+                  onPress={() => setFormat(item.value)}
+                  style={[
+                    styles.formatOption,
+                    { borderColor: theme.border },
+                    selected && { backgroundColor: theme.accent, borderColor: theme.accent },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.formatText,
+                      { color: theme.mutedText },
+                      selected && { color: theme.accentText, fontWeight: '700' },
+                    ]}>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
+          <Text style={[styles.formatHint, { color: theme.mutedText }]}>
+            {format === 'round_robin'
+              ? 'Todos se enfrentam e a classificação é por pontos.'
+              : format === 'knockout'
+                ? 'Eliminatórias: quem perde sai da disputa.'
+                : 'Os clubes jogam em grupos antes da fase eliminatória.'}
+          </Text>
+          {formError && <StatusMessage error>{formError}</StatusMessage>}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Abrir opções do perfil"
-            onPress={() => setAccountMenuOpen(true)}
-            style={[
-              styles.profileBadge,
-              { backgroundColor: theme.accent, borderColor: theme.raisedSurface },
+            disabled={busy}
+            onPress={() => void create()}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              { backgroundColor: theme.accent },
+              pressed && styles.pressed,
+              busy && styles.disabled,
             ]}>
-            <Text style={[styles.profileInitial, { color: theme.accentText }]}>
-              {displayName.charAt(0).toUpperCase()}
-            </Text>
+            {busy ? (
+              <ActivityIndicator color={theme.accentText} />
+            ) : (
+              <Text style={[styles.primaryButtonText, { color: theme.accentText }]}>
+                Criar e configurar
+              </Text>
+            )}
           </Pressable>
-        </View>
-
-        <SponsorCarousel ownerId={userId} theme={theme} />
-
-        <View style={styles.statsGrid}>
-          <SummaryCard
-            label="Em andamento"
-            value={activeTournaments.length}
-            accent="green"
-          />
-          <SummaryCard
-            label="Clubes"
-            value={clubsLoading ? '…' : clubs.length}
-            accent="blue"
-          />
-          <SummaryCard
-            label="Próximos jogos"
-            value={upcomingLoading ? '…' : upcomingMatches.length}
-            accent="gold"
-          />
-        </View>
+        </SectionCard>
 
         <View style={styles.sectionHeading}>
           <View>
@@ -327,22 +396,50 @@ function TournamentDashboard({
               <UpcomingMatchCard key={match.id} match={match} />
             ))}
           </View>
-        ) : (
+        ) : activeTournaments.length > 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>
-              {activeTournaments.length ? 'Sem partidas marcadas para hoje' : 'A temporada começa com você'}
-            </Text>
+            <Text style={styles.emptyTitle}>Sem partidas marcadas para hoje</Text>
             <Text style={styles.emptyText}>
-              {activeTournaments.length
-                ? 'As partidas programadas para hoje aparecerão aqui, com horários e escudos.'
-                : 'Crie um torneio, gere os confrontos e programe as partidas para ver o dia de jogo aqui.'}
+              As partidas programadas para hoje aparecerão aqui, com horários e escudos.
             </Text>
           </View>
+        ) : null}
+
+        {recentTournaments.length > 0 && (
+          <>
+            <View style={styles.sectionHeading}>
+              <View>
+                <Text style={styles.sectionEyebrow}>RESULTADOS</Text>
+                <Text style={styles.sectionTitle}>Partidas recentes</Text>
+              </View>
+              <Text style={[styles.recentCount, { color: theme.mutedText }]}>
+                ÚLTIMAS 3
+              </Text>
+            </View>
+            {recentLoading ? (
+              <ActivityIndicator color={theme.accent} style={styles.listLoader} />
+            ) : recentError ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.error}>{recentError}</Text>
+              </View>
+            ) : recentMatches.length > 0 ? (
+              <View style={styles.upcomingList}>
+                {recentMatches.map((match) => (
+                  <UpcomingMatchCard key={match.id} match={match} />
+                ))}
+              </View>
+            ) : (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>Os resultados aparecerão aqui</Text>
+                <Text style={styles.emptyText}>
+                  Finalize ou inicie partidas para acompanhar os três resultados mais recentes.
+                </Text>
+              </View>
+            )}
+          </>
         )}
 
-        {clubsError && <StatusMessage error>{clubsError}</StatusMessage>}
         {error && <StatusMessage error>{error}</StatusMessage>}
-        {formError && <StatusMessage error>{formError}</StatusMessage>}
 
         <View style={styles.sectionHeading}>
           <View>
@@ -397,70 +494,21 @@ function TournamentDashboard({
           </>
         )}
 
-        <View style={styles.sectionHeading}>
-          <View>
-            <Text style={styles.sectionEyebrow}>MEMÓRIA DA TEMPORADA</Text>
-            <Text style={styles.sectionTitle}>Histórico</Text>
-          </View>
-        </View>
-        {completedTournaments.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>
-              Torneios finalizados aparecerão aqui, preservados para consulta.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.tournamentList}>
-            {completedTournaments.map((tournament) => (
-              <HistoryTournamentCard key={tournament.id} tournament={tournament} />
-            ))}
-          </View>
+        {completedTournaments.length > 0 && (
+          <>
+            <View style={styles.sectionHeading}>
+              <View>
+                <Text style={styles.sectionEyebrow}>MEMÓRIA DA TEMPORADA</Text>
+                <Text style={styles.sectionTitle}>Histórico</Text>
+              </View>
+            </View>
+            <View style={styles.tournamentList}>
+              {completedTournaments.map((tournament) => (
+                <HistoryTournamentCard key={tournament.id} tournament={tournament} />
+              ))}
+            </View>
+          </>
         )}
-
-        <SectionCard
-          title="Novo torneio"
-          subtitle="Escolha o formato e crie uma nova temporada para organizar seus clubes e partidas.">
-          <TextInput
-            onChangeText={setName}
-            placeholder="Nome do torneio"
-            placeholderTextColor="#8293A0"
-            style={styles.input}
-            value={name}
-          />
-          <Text style={styles.fieldLabel}>FORMATO</Text>
-          <View style={styles.formatList}>
-            {tournamentFormats.map((item) => {
-              const selected = item.value === format;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  key={item.value}
-                  onPress={() => setFormat(item.value)}
-                  style={[styles.formatOption, selected && styles.formatOptionSelected]}>
-                  <Text style={[styles.formatText, selected && styles.formatTextSelected]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void create()}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              pressed && styles.pressed,
-              busy && styles.disabled,
-            ]}>
-            {busy ? (
-              <ActivityIndicator color="#071A2B" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Criar torneio</Text>
-            )}
-          </Pressable>
-        </SectionCard>
       </ScrollView>
       <Modal
         animationType="fade"
@@ -833,37 +881,6 @@ function EditorNumberField({
   );
 }
 
-function SummaryCard({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: number | string;
-  accent: 'green' | 'blue' | 'gold';
-}) {
-  const { theme } = useAppTheme();
-
-  return (
-    <View
-      style={[
-        styles.summaryCard,
-        { backgroundColor: theme.surface, borderColor: theme.border },
-      ]}>
-      <View
-        style={[
-          styles.summaryDot,
-          accent === 'green' && styles.summaryDotGreen,
-          accent === 'blue' && styles.summaryDotBlue,
-          accent === 'gold' && styles.summaryDotGold,
-        ]}
-      />
-      <Text style={[styles.summaryValue, { color: theme.text }]}>{value}</Text>
-      <Text style={[styles.summaryLabel, { color: theme.mutedText }]}>{label}</Text>
-    </View>
-  );
-}
-
 function UpcomingMatchCard({ match }: { match: UpcomingMatch }) {
   const { theme } = useAppTheme();
   const scheduledAt = match.starts_at
@@ -1026,12 +1043,14 @@ function HistoryTournamentCard({ tournament }: { tournament: Tournament }) {
 }
 
 function BrandHeader() {
+  const { theme } = useAppTheme();
+
   return (
     <View>
-      <Text style={styles.eyebrow}>CENTRAL DOS TORNEIOS</Text>
-      <Text style={styles.title}>Sua próxima temporada começa aqui.</Text>
-      <Text style={styles.description}>
-        Crie competições, organize clubes e acompanhe cada resultado em um só lugar.
+      <Text style={[styles.eyebrow, { color: theme.accent }]}>COPA FÁCIL</Text>
+      <Text style={[styles.title, { color: theme.text }]}>Seu campeonato, sem complicação.</Text>
+      <Text style={[styles.description, { color: theme.mutedText }]}>
+        Crie a competição, monte os jogos e acompanhe os resultados.
       </Text>
     </View>
   );
@@ -1046,8 +1065,8 @@ const styles = StyleSheet.create({
   },
   brandIcon: {
     alignItems: 'center',
-    backgroundColor: '#1A3A46',
-    borderColor: '#355263',
+    backgroundColor: '#E8F3EB',
+    borderColor: '#CDD8D0',
     borderRadius: 16,
     borderWidth: 1,
     height: 46,
@@ -1062,7 +1081,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   signOutButton: {
-    borderColor: '#294357',
+    borderColor: '#DDE5DE',
     borderRadius: 9,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -1070,8 +1089,8 @@ const styles = StyleSheet.create({
   },
   welcomeCard: {
     alignItems: 'center',
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 22,
     borderWidth: 1,
     flexDirection: 'row',
@@ -1085,19 +1104,19 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   welcomeEyebrow: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1.1,
   },
   welcomeTitle: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 30,
     fontWeight: '800',
     marginTop: 13,
   },
   welcomeSubtitle: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 13,
     lineHeight: 19,
     marginTop: 7,
@@ -1105,8 +1124,8 @@ const styles = StyleSheet.create({
   },
   profileBadge: {
     alignItems: 'center',
-    backgroundColor: '#A8D96C',
-    borderColor: '#D5F4AE',
+    backgroundColor: '#21834D',
+    borderColor: '#D4E9D7',
     borderRadius: 30,
     borderWidth: 2,
     height: 58,
@@ -1120,7 +1139,7 @@ const styles = StyleSheet.create({
     width: 44,
   },
   profileInitial: {
-    color: '#071A2B',
+    color: '#FFFFFF',
     fontSize: 24,
     fontWeight: '800',
   },
@@ -1130,8 +1149,8 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   summaryCard: {
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 14,
     borderWidth: 1,
     flex: 1,
@@ -1145,21 +1164,21 @@ const styles = StyleSheet.create({
     width: 7,
   },
   summaryDotGreen: {
-    backgroundColor: '#A8D96C',
+    backgroundColor: '#21834D',
   },
   summaryDotBlue: {
-    backgroundColor: '#7ABBDD',
+    backgroundColor: '#4D8DAA',
   },
   summaryDotGold: {
     backgroundColor: '#F2C66D',
   },
   summaryValue: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 24,
     fontWeight: '800',
   },
   summaryLabel: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     lineHeight: 15,
     marginTop: 4,
@@ -1168,11 +1187,11 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   matchCard: {
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 18,
     borderWidth: 1,
-    padding: 16,
+    padding: 14,
   },
   matchCardHeader: {
     alignItems: 'center',
@@ -1180,20 +1199,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   matchTournament: {
-    color: '#B6C2CC',
+    color: '#66736A',
     flex: 1,
     fontSize: 12,
     fontWeight: '700',
     marginRight: 10,
   },
   scheduledBadge: {
-    backgroundColor: '#1A3A46',
+    backgroundColor: '#E8F3EB',
     borderRadius: 10,
     paddingHorizontal: 9,
     paddingVertical: 5,
   },
   scheduledBadgeText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 9,
     fontWeight: '800',
     letterSpacing: 0.6,
@@ -1201,6 +1220,7 @@ const styles = StyleSheet.create({
   matchup: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: 6,
     justifyContent: 'space-between',
     marginTop: 18,
   },
@@ -1210,7 +1230,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   matchTeamName: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 12,
     fontWeight: '700',
     marginTop: 8,
@@ -1218,22 +1238,22 @@ const styles = StyleSheet.create({
   },
   versus: {
     alignItems: 'center',
-    marginHorizontal: 8,
-    width: 34,
+    flexShrink: 0,
+    width: 48,
   },
   versusText: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 12,
     fontWeight: '800',
   },
   versusLine: {
-    backgroundColor: '#365265',
+    backgroundColor: '#CDD8D0',
     height: 1,
     marginTop: 7,
     width: 24,
   },
   matchDate: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 11,
     marginTop: 15,
     textAlign: 'center',
@@ -1246,25 +1266,25 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   confirmText: {
-    color: '#F3B1A2',
+    color: '#B83E3E',
     flexBasis: '100%',
     fontSize: 11,
   },
   finishText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 12,
     fontWeight: '700',
     marginTop: 8,
   },
   subtleText: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 12,
     marginTop: 8,
   },
   historyCard: {
     alignItems: 'center',
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
@@ -1273,25 +1293,25 @@ const styles = StyleSheet.create({
   },
   historyIcon: {
     alignItems: 'center',
-    backgroundColor: '#1A3A46',
+    backgroundColor: '#E8F3EB',
     borderRadius: 13,
     height: 40,
     justifyContent: 'center',
     width: 40,
   },
   historyIconText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 19,
     fontWeight: '800',
   },
   historyBadge: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 9,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
   safeArea: {
-    backgroundColor: '#071A2B',
+    backgroundColor: '#FFFFFF',
     flex: 1,
   },
   container: {
@@ -1303,18 +1323,18 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   initializing: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 13,
     marginTop: 24,
   },
   eyebrow: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 1.8,
   },
   title: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 32,
     fontWeight: '800',
     lineHeight: 39,
@@ -1322,7 +1342,7 @@ const styles = StyleSheet.create({
     maxWidth: 440,
   },
   description: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 16,
     lineHeight: 24,
     marginTop: 12,
@@ -1330,7 +1350,7 @@ const styles = StyleSheet.create({
   },
   accountRow: {
     alignItems: 'center',
-    borderBottomColor: '#1C3A4E',
+    borderBottomColor: '#DDE5DE',
     borderBottomWidth: 1,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1338,57 +1358,65 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   accountEmail: {
-    color: '#B6C2CC',
+    color: '#66736A',
     flex: 1,
     fontSize: 14,
     marginRight: 12,
   },
   link: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 14,
     fontWeight: '700',
   },
   sectionHeading: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     marginBottom: 20,
     marginTop: 28,
   },
   sectionEyebrow: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.4,
   },
   sectionTitle: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 25,
     fontWeight: '800',
     marginTop: 6,
   },
+  recentCount: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
   card: {
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 18,
     borderWidth: 1,
     padding: 20,
   },
   cardTitle: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 18,
     fontWeight: '700',
   },
   input: {
-    backgroundColor: '#071A2B',
-    borderColor: '#294357',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 10,
     borderWidth: 1,
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 16,
     marginTop: 16,
     minHeight: 48,
     paddingHorizontal: 14,
   },
   fieldLabel: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.2,
@@ -1401,40 +1429,45 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   formatOption: {
-    borderColor: '#365265',
+    borderColor: '#CDD8D0',
     borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 13,
     paddingVertical: 9,
   },
   formatOptionSelected: {
-    backgroundColor: '#A8D96C',
-    borderColor: '#A8D96C',
+    backgroundColor: '#21834D',
+    borderColor: '#21834D',
   },
   formatText: {
-    color: '#D5E0E6',
+    color: '#38463D',
     fontSize: 13,
   },
+  formatHint: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 8,
+  },
   formatTextSelected: {
-    color: '#071A2B',
+    color: '#FFFFFF',
     fontWeight: '700',
   },
   error: {
-    color: '#FF8B8B',
+    color: '#B83E3E',
     fontSize: 14,
     lineHeight: 20,
     marginTop: 12,
   },
   primaryButton: {
     alignItems: 'center',
-    backgroundColor: '#A8D96C',
+    backgroundColor: '#21834D',
     borderRadius: 10,
     justifyContent: 'center',
     marginTop: 18,
     minHeight: 48,
   },
   primaryButtonText: {
-    color: '#071A2B',
+    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
   },
@@ -1455,19 +1488,19 @@ const styles = StyleSheet.create({
     padding: 28,
   },
   emptyCard: {
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 16,
     borderWidth: 1,
     padding: 20,
   },
   emptyTitle: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 17,
     fontWeight: '700',
   },
   emptyText: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 14,
     lineHeight: 21,
     marginTop: 8,
@@ -1477,8 +1510,8 @@ const styles = StyleSheet.create({
   },
   tournamentCard: {
     alignItems: 'center',
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#DDE5DE',
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
@@ -1487,14 +1520,14 @@ const styles = StyleSheet.create({
   },
   tournamentIcon: {
     alignItems: 'center',
-    backgroundColor: '#1A3A46',
+    backgroundColor: '#E8F3EB',
     borderRadius: 14,
     height: 44,
     justifyContent: 'center',
     width: 44,
   },
   trophy: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 22,
   },
   tournamentInfo: {
@@ -1502,17 +1535,17 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   tournamentName: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 16,
     fontWeight: '700',
   },
   tournamentMeta: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 13,
     marginTop: 3,
   },
   shareCode: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -1522,7 +1555,7 @@ const styles = StyleSheet.create({
     padding: 6,
   },
   archiveText: {
-    color: '#F3B1A2',
+    color: '#B83E3E',
     fontSize: 12,
   },
   accountModal: {

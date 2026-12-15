@@ -10,7 +10,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: theme.accent,
-        tabBarInactiveTintColor: '#8293A0',
+        tabBarInactiveTintColor: theme.mutedText,
         tabBarStyle: {
           backgroundColor: theme.surface,
           borderTopColor: theme.border,
@@ -39,25 +39,12 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="clubs"
+        name="membership"
         options={{
-          title: 'Clubes',
+          title: 'Acompanhar',
           tabBarIcon: ({ color }) => (
             <SymbolView
-              name={{ ios: 'shield.fill', android: 'shield', web: 'shield' }}
-              tintColor={color}
-              size={24}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="players"
-        options={{
-          title: 'Jogadores',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{ ios: 'person.3.fill', android: 'groups', web: 'groups' }}
+              name={{ ios: 'person.2.fill', android: 'groups', web: 'groups' }}
               tintColor={color}
               size={24}
             />
@@ -81,6 +68,20 @@ export default function TabLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="clubs"
+        options={{
+          title: 'Cadastros',
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{ ios: 'person.3.fill', android: 'groups', web: 'groups' }}
+              tintColor={color}
+              size={24}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen name="players" options={{ href: null }} />
       <Tabs.Screen name="sponsors" options={{ href: null }} />
     </Tabs>
   );

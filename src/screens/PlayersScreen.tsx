@@ -10,7 +10,9 @@ import {
 } from 'react-native';
 
 import { ProtectedAdminRoute } from '@src/components/auth/ProtectedAdminRoute';
+import { DateTimeField } from '@src/components/inputs/DateTimeField';
 import { SectionCard, StatusMessage, useFormStyles } from '@src/components/layout/AdminPage';
+import { useAppTheme } from '@src/contexts/ThemeContext';
 import { useClubs } from '@src/hooks/useClubs';
 import { usePlayers } from '@src/hooks/usePlayers';
 import {
@@ -20,6 +22,7 @@ import {
   PlayerTransferHistory,
 } from '@src/repositories/playerRepository';
 import { Player } from '@src/types/club';
+import { formatDateFieldValue, parseDateFieldValue } from '@src/utils/dateTime';
 
 export default function PlayersScreen() {
   return (
@@ -31,8 +34,9 @@ export default function PlayersScreen() {
   );
 }
 
-function PlayerManager({ ownerId }: { ownerId: string }) {
+export function PlayerManager({ ownerId }: { ownerId: string }) {
   const formStyles = useFormStyles();
+  const { theme } = useAppTheme();
   const { clubs } = useClubs(ownerId);
   const { players, loading, error, addPlayer, editPlayer, removePlayer } =
     usePlayers(ownerId);
@@ -101,7 +105,7 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
       return;
     }
     if (trimmedDate && !isValidBirthDate(trimmedDate)) {
-      setFormError('Use uma data válida no formato AAAA-MM-DD.');
+      setFormError('Selecione uma data de nascimento válida, que não seja futura.');
       return;
     }
 
@@ -202,7 +206,7 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
           autoCapitalize="words"
           onChangeText={setName}
           placeholder="Nome completo"
-          placeholderTextColor="#8293A0"
+          placeholderTextColor={theme.mutedText}
           style={formStyles.input}
           value={name}
         />
@@ -211,17 +215,20 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
             autoCapitalize="words"
             onChangeText={setPosition}
             placeholder="Posição"
-            placeholderTextColor="#8293A0"
+            placeholderTextColor={theme.mutedText}
             style={[formStyles.input, styles.field]}
             value={position}
           />
-          <TextInput
-            onChangeText={setBirthDate}
-            placeholder="Nascimento (AAAA-MM-DD)"
-            placeholderTextColor="#8293A0"
-            style={[formStyles.input, styles.field]}
-            value={birthDate}
-          />
+          <View style={styles.field}>
+            <DateTimeField
+              label="Nascimento"
+              mode="date"
+              value={birthDate || null}
+              onChange={(value) => setBirthDate(value ?? '')}
+              maximumDate={new Date()}
+              disabled={busy}
+            />
+          </View>
         </View>
         <Text style={styles.fieldLabel}>CLUBE ATUAL</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -270,7 +277,7 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
             busy && formStyles.disabled,
           ]}>
           {busy ? (
-            <ActivityIndicator color="#071A2B" />
+            <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={formStyles.primaryButtonText}>
               {editingPlayer ? 'Salvar alterações' : 'Cadastrar jogador'}
@@ -322,7 +329,7 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
           ))}
         </ScrollView>
         {loading ? (
-          <ActivityIndicator color="#A8D96C" style={styles.loader} />
+          <ActivityIndicator color={theme.accent} style={styles.loader} />
         ) : visiblePlayers.length === 0 ? (
           <StatusMessage>Nenhum jogador nesta lista ainda.</StatusMessage>
         ) : (
@@ -339,7 +346,11 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
                   <View style={formStyles.rowInfo}>
                     <Text numberOfLines={1} style={formStyles.rowTitle}>{player.name}</Text>
                     <Text style={formStyles.rowMeta}>
-                      {[player.position, clubName ?? 'Sem clube', player.birth_date]
+                      {[
+                        player.position,
+                        clubName ?? 'Sem clube',
+                        formatDateFieldValue(player.birth_date, 'date'),
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </Text>
@@ -349,7 +360,7 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
                       onPress={() => void toggleHistory(player.id)}
                       style={styles.historyToggle}>
                       {historyLoadingId === player.id ? (
-                        <ActivityIndicator color="#A8D96C" size="small" />
+                        <ActivityIndicator color={theme.accent} size="small" />
                       ) : (
                         <Text style={styles.historyToggleText}>
                           {history?.playerId === player.id ? 'Ocultar histórico' : 'Ver histórico'}
@@ -406,7 +417,8 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
                           {entry.club_name}
                           {entry.position ? ` · ${entry.position}` : ''}
                           {' · '}
-                          {entry.goals} gols · {entry.yellow_cards} amarelos ·{' '}
+                          {entry.goals} gols · {entry.assists} assistências ·{' '}
+                          {entry.substitutions} substituições · {entry.yellow_cards} amarelos ·{' '}
                           {entry.red_cards} vermelhos
                           {' · '}
                           {entry.tournament_status === 'completed'
@@ -450,15 +462,12 @@ function PlayerManager({ ownerId }: { ownerId: string }) {
 }
 
 function isValidBirthDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+  const date = parseDateFieldValue(value, 'date');
+  if (!date) {
     return false;
   }
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return (
-    !Number.isNaN(date.getTime()) &&
-    date.toISOString().slice(0, 10) === value &&
-    date.getTime() <= Date.now()
-  );
+  const today = new Date();
+  return date <= new Date(today.getFullYear(), today.getMonth(), today.getDate());
 }
 
 const styles = StyleSheet.create({
@@ -471,7 +480,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   fieldLabel: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.2,
@@ -481,7 +490,7 @@ const styles = StyleSheet.create({
     marginTop: 22,
   },
   confirmText: {
-    color: '#F3B1A2',
+    color: '#B83E3E',
     fontSize: 12,
     marginTop: 6,
   },
@@ -491,20 +500,20 @@ const styles = StyleSheet.create({
     minHeight: 24,
   },
   historyToggleText: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 11,
     fontWeight: '700',
   },
   historyBox: {
     backgroundColor: '#0B2030',
-    borderColor: '#294357',
+    borderColor: '#DDE5DE',
     borderRadius: 12,
     borderWidth: 1,
     marginTop: 10,
     padding: 14,
   },
   historyHeading: {
-    color: '#A8D96C',
+    color: '#21834D',
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.6,
@@ -512,23 +521,23 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   historyEntry: {
-    borderTopColor: '#294357',
+    borderTopColor: '#DDE5DE',
     borderTopWidth: 1,
     paddingVertical: 9,
   },
   historyName: {
-    color: '#F6F8F3',
+    color: '#17221A',
     fontSize: 13,
     fontWeight: '600',
   },
   historyDetails: {
-    color: '#B6C2CC',
+    color: '#66736A',
     fontSize: 11,
     lineHeight: 16,
     marginTop: 3,
   },
   historyEmpty: {
-    color: '#8293A0',
+    color: '#7B877F',
     fontSize: 12,
     marginBottom: 8,
   },

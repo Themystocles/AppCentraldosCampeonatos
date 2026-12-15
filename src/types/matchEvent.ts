@@ -1,6 +1,12 @@
 import type { MatchStatus } from '@src/types/match';
 
-export type MatchEventType = 'goal' | 'own_goal' | 'yellow_card' | 'red_card';
+export type MatchEventType =
+  | 'goal'
+  | 'own_goal'
+  | 'assist'
+  | 'substitution'
+  | 'yellow_card'
+  | 'red_card';
 
 export type TournamentPlayer = {
   id: string;

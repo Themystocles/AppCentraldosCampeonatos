@@ -30,7 +30,7 @@ export function AdminPage({
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.brand}>CENTRAL DOS TORNEIOS</Text>
+        <Text style={styles.brand}>COPA FÁCIL</Text>
         <Text style={styles.pageTitle}>{title}</Text>
         <Text style={styles.description}>{description}</Text>
         {email && onSignOut && (
@@ -191,7 +191,7 @@ export function useFormStyles() {
   },
   dangerButton: {
     alignItems: 'center',
-    borderColor: '#81504B',
+    borderColor: theme.border,
     borderRadius: 9,
     borderWidth: 1,
     justifyContent: 'center',

@@ -43,16 +43,21 @@ export function useClubs(ownerId: string) {
   }, [ownerId]);
 
   const addClub = useCallback(
-    async (name: string, rosterLimit: number) => {
-      const club = await createClub(ownerId, name, rosterLimit);
+    async (name: string, rosterLimit: number, crestPath: string | null = null) => {
+      const club = await createClub(ownerId, name, rosterLimit, crestPath);
       setClubs((current) => [...current, club].sort((a, b) => a.name.localeCompare(b.name)));
     },
     [ownerId]
   );
 
   const editClub = useCallback(
-    async (clubId: string, name: string, rosterLimit: number) => {
-      const club = await updateClub(ownerId, clubId, name, rosterLimit);
+    async (
+      clubId: string,
+      name: string,
+      rosterLimit: number,
+      crestPath: string | null
+    ) => {
+      const club = await updateClub(ownerId, clubId, name, rosterLimit, crestPath);
       setClubs((current) =>
         current
           .map((item) => (item.id === clubId ? club : item))

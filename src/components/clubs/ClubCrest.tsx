@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
 
 import { useAppTheme } from '@src/contexts/ThemeContext';
-import { getSupabaseClient } from '@src/services/supabase/client';
+import { getClubCrestUrl } from '@src/repositories/clubRepository';
 
 export function ClubCrest({
   name,
@@ -15,9 +16,7 @@ export function ClubCrest({
 }) {
   const { theme } = useAppTheme();
   const [failedPath, setFailedPath] = useState<string | null>(null);
-  const publicUrl = path
-    ? getSupabaseClient().storage.from('club-crests').getPublicUrl(path).data.publicUrl
-    : null;
+  const publicUrl = path ? getClubCrestUrl(path) : null;
   const showImage = publicUrl !== null && path !== failedPath;
   const initials = name
     .split(/\s+/)
@@ -34,7 +33,7 @@ export function ClubCrest({
         {
           height: size,
           width: size,
-          borderRadius: size / 2,
+          borderRadius: size * 0.24,
           backgroundColor: theme.accentSoft,
           borderColor: theme.border,
         },
@@ -45,16 +44,24 @@ export function ClubCrest({
           onError={() => setFailedPath(path)}
           resizeMode="contain"
           source={{ uri: publicUrl }}
-          style={{ height: size - 8, width: size - 8 }}
+          style={{ height: size - 8, width: size - 8, borderRadius: size * 0.15 }}
         />
       ) : (
-        <Text
-          style={[
-            styles.initials,
-            { color: theme.accent, fontSize: Math.max(12, size * 0.28) },
-          ]}>
-          {initials}
-        </Text>
+        <View style={styles.fallback}>
+          <SymbolView
+            fallback={<Text style={{ color: theme.accent }}>◇</Text>}
+            name={{ ios: 'shield.fill', android: 'shield', web: 'shield' }}
+            size={size * 0.86}
+            tintColor={theme.accent}
+          />
+          <Text
+            style={[
+              styles.initials,
+              { color: theme.accentText, fontSize: Math.max(9, size * 0.2) },
+            ]}>
+            {initials}
+          </Text>
+        </View>
       )}
     </View>
   );
@@ -63,15 +70,19 @@ export function ClubCrest({
 const styles = StyleSheet.create({
   frame: {
     alignItems: 'center',
-    backgroundColor: '#1A3A46',
-    borderColor: '#355263',
     borderWidth: 1,
     flexShrink: 0,
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  fallback: {
+    alignItems: 'center',
+    height: '100%',
+    justifyContent: 'center',
+    width: '100%',
+  },
   initials: {
-    color: '#A8D96C',
+    position: 'absolute',
     fontWeight: '800',
   },
 });

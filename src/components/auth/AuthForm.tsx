@@ -8,10 +8,14 @@ import {
   View,
 } from 'react-native';
 
+import { useFormStyles } from '@src/components/layout/AdminPage';
 import { useAuth } from '@src/contexts/AuthContext';
+import { useAppTheme } from '@src/contexts/ThemeContext';
 
 export function AuthForm() {
   const { signIn, signUp } = useAuth();
+  const { theme } = useAppTheme();
+  const formStyles = useFormStyles();
   const [isRegistering, setIsRegistering] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -44,11 +48,11 @@ export function AuthForm() {
   }
 
   return (
-    <View style={styles.card}>
-      <Text style={styles.heading}>
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <Text style={[styles.heading, { color: theme.text }]}>
         {isRegistering ? 'Crie sua conta' : 'Entre para continuar'}
       </Text>
-      <Text style={styles.subtitle}>
+      <Text style={[styles.subtitle, { color: theme.mutedText }]}>
         {isRegistering
           ? 'Organize seus campeonatos em um só lugar.'
           : 'Acesse seus campeonatos e acompanhe os resultados.'}
@@ -59,8 +63,8 @@ export function AuthForm() {
           autoCapitalize="words"
           onChangeText={setName}
           placeholder="Seu nome"
-          placeholderTextColor="#8293A0"
-          style={styles.input}
+          placeholderTextColor={theme.mutedText}
+          style={[formStyles.input, styles.input]}
           value={name}
         />
       )}
@@ -70,8 +74,8 @@ export function AuthForm() {
         keyboardType="email-address"
         onChangeText={setEmail}
         placeholder="E-mail"
-        placeholderTextColor="#8293A0"
-        style={styles.input}
+        placeholderTextColor={theme.mutedText}
+        style={[formStyles.input, styles.input]}
         value={email}
       />
       <TextInput
@@ -80,24 +84,24 @@ export function AuthForm() {
         onChangeText={setPassword}
         onSubmitEditing={() => void submit()}
         placeholder="Senha"
-        placeholderTextColor="#8293A0"
+        placeholderTextColor={theme.mutedText}
         secureTextEntry
-        style={styles.input}
+        style={[formStyles.input, styles.input]}
         value={password}
       />
 
-      {error && <Text style={styles.error}>{error}</Text>}
-      {notice && <Text style={styles.notice}>{notice}</Text>}
+      {error && <Text style={[styles.error, { color: theme.danger }]}>{error}</Text>}
+      {notice && <Text style={[styles.notice, { color: theme.accent }]}>{notice}</Text>}
 
       <Pressable
         accessibilityRole="button"
         disabled={busy}
         onPress={() => void submit()}
-        style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
+        style={({ pressed }) => [formStyles.primaryButton, pressed && styles.pressed]}>
         {busy ? (
-          <ActivityIndicator color="#071A2B" />
+          <ActivityIndicator color={theme.accentText} />
         ) : (
-          <Text style={styles.primaryButtonText}>
+          <Text style={formStyles.primaryButtonText}>
             {isRegistering ? 'Criar conta' : 'Entrar'}
           </Text>
         )}
@@ -111,7 +115,7 @@ export function AuthForm() {
           setNotice(null);
         }}
         style={styles.switchButton}>
-        <Text style={styles.switchText}>
+        <Text style={[styles.switchText, { color: theme.accent }]}>
           {isRegistering ? 'Já tem conta? Entrar' : 'Ainda não tem conta? Cadastre-se'}
         </Text>
       </Pressable>
@@ -121,8 +125,6 @@ export function AuthForm() {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#10283A',
-    borderColor: '#1C3A4E',
     borderRadius: 20,
     borderWidth: 1,
     marginTop: 32,
@@ -131,50 +133,25 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   heading: {
-    color: '#F6F8F3',
     fontSize: 22,
     fontWeight: '700',
   },
   subtitle: {
-    color: '#B6C2CC',
     fontSize: 14,
     lineHeight: 21,
     marginBottom: 20,
     marginTop: 8,
   },
   input: {
-    backgroundColor: '#071A2B',
-    borderColor: '#294357',
-    borderRadius: 10,
-    borderWidth: 1,
-    color: '#F6F8F3',
-    fontSize: 16,
     marginTop: 12,
-    minHeight: 48,
-    paddingHorizontal: 14,
   },
   error: {
-    color: '#FF8B8B',
     fontSize: 14,
     marginTop: 14,
   },
   notice: {
-    color: '#A8D96C',
     fontSize: 14,
     marginTop: 14,
-  },
-  primaryButton: {
-    alignItems: 'center',
-    backgroundColor: '#A8D96C',
-    borderRadius: 10,
-    justifyContent: 'center',
-    marginTop: 20,
-    minHeight: 48,
-  },
-  primaryButtonText: {
-    color: '#071A2B',
-    fontSize: 16,
-    fontWeight: '700',
   },
   pressed: {
     opacity: 0.8,
@@ -184,7 +161,6 @@ const styles = StyleSheet.create({
     paddingTop: 18,
   },
   switchText: {
-    color: '#C6D9E5',
     fontSize: 14,
   },
 });

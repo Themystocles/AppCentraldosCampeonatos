@@ -26,6 +26,22 @@ export async function listTournamentPlayers(
   return data as TournamentPlayer[];
 }
 
+export async function syncActiveTournamentPlayers(
+  tournamentId: string
+): Promise<number> {
+  const { data, error } = await getSupabaseClient().rpc(
+    'sync_active_tournament_players',
+    { target_tournament: tournamentId }
+  );
+  if (error) {
+    throw error;
+  }
+  if (typeof data !== 'number' || !Number.isInteger(data) || data < 0) {
+    throw new Error('O Supabase não retornou quantos jogadores foram sincronizados.');
+  }
+  return data;
+}
+
 export async function listTournamentMatchEvents(
   tournamentId: string
 ): Promise<MatchEvent[]> {
@@ -49,7 +65,37 @@ export async function recordMatchEvent(input: {
   eventType: MatchEventType;
   minute: number;
   clientEventId: string;
-}): Promise<RecordedMatchEvent> {
+}): Promise<RecordedMatchEvent | null> {
+  if (input.eventType === 'assist') {
+    const { error } = await getSupabaseClient().rpc('record_match_assist', {
+      target_match: input.matchId,
+      target_team: input.teamId,
+      target_player: input.playerId,
+      target_minute: input.minute,
+      target_client_event_id: input.clientEventId,
+    });
+
+    if (error) {
+      throw error;
+    }
+    return null;
+  }
+
+  if (input.eventType === 'substitution') {
+    const { error } = await getSupabaseClient().rpc('record_match_substitution', {
+      target_match: input.matchId,
+      target_team: input.teamId,
+      target_player: input.playerId,
+      target_minute: input.minute,
+      target_client_event_id: input.clientEventId,
+    });
+
+    if (error) {
+      throw error;
+    }
+    return null;
+  }
+
   const { data, error } = await getSupabaseClient().rpc('record_match_event', {
     target_match: input.matchId,
     target_team: input.teamId,
@@ -74,6 +120,17 @@ export async function recordMatchEvent(input: {
     throw new Error('O Supabase não retornou o resultado do evento da partida.');
   }
   return result as RecordedMatchEvent;
+}
+
+export async function removeMatchEvent(matchId: string, eventId: string): Promise<void> {
+  const { error } = await getSupabaseClient().rpc('remove_match_event', {
+    target_match: matchId,
+    target_event: eventId,
+  });
+
+  if (error) {
+    throw error;
+  }
 }
 
 export function createClientEventId(): string {

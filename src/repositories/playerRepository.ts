@@ -9,6 +9,8 @@ export type PlayerTournamentHistory = {
   club_name: string;
   position: string | null;
   goals: number;
+  assists: number;
+  substitutions: number;
   yellow_cards: number;
   red_cards: number;
 };
@@ -138,18 +140,27 @@ export async function listPlayerTournamentHistory(
 
   const tournamentById = new Map(tournaments.map((tournament) => [tournament.id, tournament]));
   const teamById = new Map(teams.map((team) => [team.id, team]));
-  const statsBySnapshotId = new Map<string, { goals: number; yellow_cards: number; red_cards: number }>();
+  const statsBySnapshotId = new Map<
+    string,
+    { goals: number; assists: number; substitutions: number; yellow_cards: number; red_cards: number }
+  >();
   for (const event of events) {
     if (!event.tournament_player_id) {
       continue;
     }
     const stats = statsBySnapshotId.get(event.tournament_player_id) ?? {
       goals: 0,
+      assists: 0,
+      substitutions: 0,
       yellow_cards: 0,
       red_cards: 0,
     };
     if (event.event_type === 'goal' || event.event_type === 'penalty_scored') {
       stats.goals += 1;
+    } else if (event.event_type === 'assist') {
+      stats.assists += 1;
+    } else if (event.event_type === 'substitution') {
+      stats.substitutions += 1;
     } else if (event.event_type === 'yellow_card') {
       stats.yellow_cards += 1;
     } else if (event.event_type === 'red_card') {
@@ -171,6 +182,8 @@ export async function listPlayerTournamentHistory(
       club_name: team.club_name_snapshot,
       position: snapshot.position_snapshot,
       goals: statsBySnapshotId.get(snapshot.id)?.goals ?? 0,
+      assists: statsBySnapshotId.get(snapshot.id)?.assists ?? 0,
+      substitutions: statsBySnapshotId.get(snapshot.id)?.substitutions ?? 0,
       yellow_cards: statsBySnapshotId.get(snapshot.id)?.yellow_cards ?? 0,
       red_cards: statsBySnapshotId.get(snapshot.id)?.red_cards ?? 0,
     };

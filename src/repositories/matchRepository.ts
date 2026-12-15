@@ -118,6 +118,44 @@ export async function createRoundRobinMatches(
   return data;
 }
 
+export async function createManualMatch(input: {
+  ownerId: string;
+  tournamentId: string;
+  roundNumber: number;
+  groupName: string | null;
+  homeTeamId: string;
+  awayTeamId: string;
+  startsAt: string | null;
+}): Promise<Match> {
+  if (
+    !Number.isInteger(input.roundNumber) ||
+    input.roundNumber < 1 ||
+    input.homeTeamId === input.awayTeamId
+  ) {
+    throw new Error('Informe uma rodada válida e dois clubes diferentes.');
+  }
+
+  const { data, error } = await getSupabaseClient()
+    .from('matches')
+    .insert({
+      owner_id: input.ownerId,
+      tournament_id: input.tournamentId,
+      round_number: input.roundNumber,
+      group_name: input.groupName,
+      home_team_id: input.homeTeamId,
+      away_team_id: input.awayTeamId,
+      starts_at: input.startsAt,
+    })
+    .select(matchFields)
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return data as Match;
+}
+
 export async function createKnockoutMatches(
   tournamentId: string,
   fixtures: readonly Fixture[]
@@ -189,6 +227,48 @@ export async function updateMatchScore(
       home_penalty_score: homePenaltyScore,
       away_penalty_score: awayPenaltyScore,
       status: 'finished',
+    })
+    .eq('tournament_id', tournamentId)
+    .eq('id', matchId)
+    .select(matchFields)
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return data as Match;
+}
+
+export async function updateLiveMatchScore(
+  tournamentId: string,
+  matchId: string,
+  homeScore: number,
+  awayScore: number,
+  status: Match['status'],
+  homePenaltyScore: number | null = null,
+  awayPenaltyScore: number | null = null
+): Promise<Match> {
+  if (
+    !Number.isInteger(homeScore) ||
+    !Number.isInteger(awayScore) ||
+    homeScore < 0 ||
+    awayScore < 0 ||
+    (status !== 'scheduled' && status !== 'live' && status !== 'finished')
+  ) {
+    throw new Error('O placar da partida é inválido.');
+  }
+
+  const nextStatus =
+    status === 'scheduled' && (homeScore > 0 || awayScore > 0) ? 'live' : status;
+  const { data, error } = await getSupabaseClient()
+    .from('matches')
+    .update({
+      home_score: homeScore,
+      away_score: awayScore,
+      home_penalty_score: homePenaltyScore,
+      away_penalty_score: awayPenaltyScore,
+      status: nextStatus,
     })
     .eq('tournament_id', tournamentId)
     .eq('id', matchId)
